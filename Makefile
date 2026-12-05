@@ -475,8 +475,28 @@ info dvi pdf html:
 
 # This makes all the subdirectory targets.
 
-# For each target, make it depend on DIR/target for each subdirectory DIR.
-$(+subdir_targets): %: $(addsuffix /%,$(subdirs))
+# The subdirectories whose test programs 'tests' and 'xtests' (and so
+# 'check' and 'xcheck') run and summarize, and '.' for the top-level
+# tests ($(tests-special)): all of them unless given.  The build and the
+# test root are the whole tree's whatever it says, so a CI can split the
+# test run over several machines.  It is expanded where it is used, so a
+# value on the command line can name the subdirectories by $(subdirs):
+#   make check 'test-subdirs=$(filter-out nptl htl rt,$(subdirs)) .'
+#   make check 'test-subdirs=$(filter nptl htl rt,$(subdirs))'
+test-subdirs = $(subdirs) .
++test-subdirs = $(filter $(subdirs),$(test-subdirs))
+# A name that is neither a subdirectory nor '.': no test run silently
+# smaller than asked for (checked when tests or xtests runs, after
+# sysd-sorted, which makes $(subdirs), is read).
+define check-test-subdirs
+@test -z "$(filter-out $(subdirs) .,$(test-subdirs))" || \
+  { echo "test-subdirs names no subdirectory: $(filter-out $(subdirs) .,$(test-subdirs))" >&2; exit 1; }
+endef
+
+# For each target, make it depend on DIR/target for each subdirectory DIR;
+# for tests and xtests, each subdirectory of $(test-subdirs).
+$(filter-out tests xtests,$(+subdir_targets)): %: $(addsuffix /%,$(subdirs))
+tests xtests: %: $(addsuffix /%,$(+test-subdirs))
 
 # Compute a list of all those targets.
 all-subdirs-targets := $(foreach dir,$(subdirs),\
@@ -606,9 +626,9 @@ $(objpfx)testroot.pristine/install.stamp: | others
 ifeq ($(run-built-tests),yes)
 ifeq (yes,$(serialize-tests))
 ifneq (,$(filter tests xtests check xcheck,$(MAKECMDGOALS)))
-+late-test-subdirs := $(filter nptl htl,$(subdirs)) $(filter rt,$(subdirs))
++late-test-subdirs := $(filter nptl htl,$(+test-subdirs)) $(filter rt,$(+test-subdirs))
 +test-run-prev := \
-  $(addsuffix /tests,$(filter-out $(+late-test-subdirs),$(subdirs)))
+  $(addsuffix /tests,$(filter-out $(+late-test-subdirs),$(+test-subdirs)))
 $(foreach d,$(+late-test-subdirs),\
   $(eval $(d)/tests: $(+test-run-prev))\
   $(eval +test-run-prev += $(d)/tests))
@@ -880,20 +900,24 @@ tests-special-notdir = $(patsubst $(objpfx)%, %, $(tests-special))
 # The build-only first pass of the two-pass 'make check' (see Makerules)
 # passes tests-summary=no: the merge and summary are left to the second
 # pass, which folds in this pass's $(tests-special) results.
-tests: $(tests-special)
+tests: $(if $(filter .,$(test-subdirs)),$(tests-special))
+	$(check-test-subdirs)
 ifneq ($(tests-summary),no)
+ifneq (,$(filter .,$(test-subdirs)))
 	$(..)scripts/merge-test-results.sh -s $(objpfx) "" \
 	  $(sort $(tests-special-notdir:.out=)) \
 	  > $(objpfx)subdir-tests.sum
+endif
 	$(..)scripts/merge-test-results.sh -t $(objpfx) subdir-tests.sum \
-	  $(sort $(subdirs) .) \
+	  $(sort $(+test-subdirs) $(filter .,$(test-subdirs))) \
 	  > $(objpfx)tests.sum
 	$(call summarize-tests,tests.sum)
 endif
 xtests:
+	$(check-test-subdirs)
 ifneq ($(tests-summary),no)
 	$(..)scripts/merge-test-results.sh -t $(objpfx) subdir-xtests.sum \
-	  $(sort $(subdirs)) \
+	  $(sort $(+test-subdirs)) \
 	  > $(objpfx)xtests.sum
 	$(call summarize-tests,xtests.sum, for extra tests)
 endif
