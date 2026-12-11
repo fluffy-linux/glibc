@@ -16,6 +16,7 @@
    License along with the GNU C Library; if not, see
    <https://www.gnu.org/licenses/>.  */
 
+#include <malloc.h>
 #include <stdlib.h>
 #include <string.h>
 #include <support/check.h>
@@ -108,8 +109,13 @@ do_test_threads (bool set_guard)
 
   xpthread_barrier_init (&b, NULL, num_threads + 1);
 
-  /* Issue a large malloc to trigger a mmap call.  */
-  void *p = xmalloc (2 * 1024 * 1024);
+  /* Issue a large malloc to trigger a mmap call: larger than the main
+     arena's top, which malloc serves first, and only then mmaps (with
+     mmap_threshold set, anything it can't serve).  A fixed size isn't
+     enough: on aarch64 the heap grows in 2 MiB transparent huge page
+     steps, and where the heap starts decides how much its top has free,
+     at times more than 2 MiB.  */
+  void *p = xmalloc (mallinfo2 ().keepcost + 2 * 1024 * 1024);
 
   pthread_t thr[num_threads];
   {
