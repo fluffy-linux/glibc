@@ -21,6 +21,7 @@
 #include <errno.h>
 #include <limits.h>
 #include <obstack.h>
+#include <paths.h>
 #include <search.h>
 #include <stdlib.h>
 #include <string.h>
@@ -28,6 +29,7 @@
 #include <stdint.h>
 
 #include "localedef.h"
+#include "i18n-dirs.h"
 #include "linereader.h"
 #include "charmap.h"
 #include "repertoire.h"
@@ -101,14 +103,13 @@ repertoire_read (const char *filename)
 		}
 	    }
 
-	  if (repfile == NULL)
+	  /* Look in the system's repertoire map directories.  */
+	  for (char *const *d = i18n_dirs (_PATH_REPERTOIREMAP_DIRS);
+	       repfile == NULL && *d != NULL; ++d)
 	    {
-	      /* Look in the systems charmap directory.  */
-	      char *buf = xmalloc (strlen (filename) + 1
-				   + sizeof (REPERTOIREMAP_PATH));
+	      char *buf = xmalloc (strlen (*d) + 1 + strlen (filename) + 1);
 
-	      stpcpy (stpcpy (stpcpy (buf, REPERTOIREMAP_PATH), "/"),
-		      filename);
+	      stpcpy (stpcpy (stpcpy (buf, *d), "/"), filename);
 	      repfile = lr_open (buf, repertoiremap_hash);
 
 	      free (buf);

@@ -21,6 +21,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <paths.h>
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
@@ -31,6 +32,7 @@
 #include <wchar.h>
 
 #include "localedef.h"
+#include "i18n-dirs.h"
 #include "localeinfo.h"
 #include "locfile.h"
 #include "simple-hash.h"
@@ -90,12 +92,13 @@ locfile_read (struct localedef_t *result, const struct charmap_t *charmap)
 		}
 	    }
 
-	  /* Test in the default directory.  */
-	  if (ldfile == NULL)
+	  /* Test in the default directories.  */
+	  for (char *const *d = i18n_dirs (_PATH_LOCALE_SOURCE_DIRS);
+	       ldfile == NULL && *d != NULL; ++d)
 	    {
-	      char path[strlen (filename) + 1 + sizeof (LOCSRCDIR)];
+	      char path[strlen (*d) + 1 + strlen (filename) + 1];
 
-	      stpcpy (stpcpy (stpcpy (path, LOCSRCDIR), "/"), filename);
+	      stpcpy (stpcpy (stpcpy (path, *d), "/"), filename);
 	      ldfile = lr_open (path, locfile_hash);
 	    }
 	}

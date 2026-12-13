@@ -46,6 +46,7 @@ routines = \
 tests = \
   tst-C-locale \
   tst-duplocale \
+  tst-fluffy-i18n-dirs \
   tst-fluffy-locale-dirs \
   tst-locname \
   tst-newlocale \
@@ -123,6 +124,7 @@ locale-modules := \
   # locale-modules
 lib-modules := \
   charmap-dir \
+  i18n-dirs \
   record-status \
   simple-hash \
   xasprintf \
@@ -157,6 +159,8 @@ LOCALES := \
   # LOCALES
 include ../gen-locales.mk
 $(objpfx)tst-fluffy-locale-dirs.out: $(gen-locales) $(objpfx)locale
+# tst-fluffy-i18n-dirs runs localedef and locale -m.
+$(objpfx)tst-fluffy-i18n-dirs.out: $(objpfx)localedef $(objpfx)locale
 
 programs/%-kw.h: programs/%-kw.gperf
 	cd programs \
@@ -185,10 +189,7 @@ locale-CPPFLAGS = -DCOMPLOCALEDIR='"$(complocaledir)"' \
 		  -DLOCALE_ALIAS_PATH='"$(localedir)"' \
 		  -Iprograms
 
-CPPFLAGS-locale-programs = -DLOCALE_PATH='$(localepath)' \
-			   -DCHARMAP_PATH='"$(i18ndir)/charmaps"' \
-			   -DREPERTOIREMAP_PATH='"$(i18ndir)/repertoiremaps"' \
-			   -DLOCSRCDIR='"$(i18ndir)/locales"'
+CPPFLAGS-locale-programs = -DLOCALE_PATH='$(localepath)'
 
 CFLAGS-charmap.c += -Wno-write-strings -Wno-char-subscripts
 CFLAGS-locfile.c += -Wno-write-strings -Wno-char-subscripts

@@ -23,6 +23,7 @@
 #include <fcntl.h>
 #include <libintl.h>
 #include <locale.h>
+#include <paths.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -442,7 +443,8 @@ System's directory for character maps : %s\n\
 		       repertoire maps: %s\n\
 		       locale path    : %s\n\
 %s"),
-		    CHARMAP_PATH, REPERTOIREMAP_PATH, LOCALE_PATH, tp);
+		    _PATH_CHARMAP_DIRS, _PATH_REPERTOIREMAP_DIRS, LOCALE_PATH,
+		    tp);
       free (tp);
       return cp;
     default:

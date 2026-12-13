@@ -44,6 +44,7 @@
 #include "record-status.h"
 #include "localeinfo.h"
 #include "charmap-dir.h"
+#include "i18n-dirs.h"
 #include "../locarchive.h"
 #include <programs/xmalloc.h>
 
@@ -770,16 +771,17 @@ error_out:
 }
 
 
-/* Write the names of all available character maps to stdout.  */
+/* Put the names of the character maps in directory DIRECTORY into the
+   tree *ALL_DATAP.  */
 static void
-write_charmaps (void)
+write_charmaps_of (const char *directory, void **all_datap)
 {
-  void *all_data = NULL;
+  void *all_data = *all_datap;
   CHARMAP_DIR *dir;
   const char *dirent;
 
   /* Look for all files in the charmap directory.  */
-  dir = charmap_opendir (CHARMAP_PATH);
+  dir = charmap_opendir (directory);
   if (dir == NULL)
     return;
 
@@ -790,7 +792,7 @@ write_charmaps (void)
 
       PUT (xstrdup (dirent));
 
-      aliases = charmap_aliases (CHARMAP_PATH, dirent);
+      aliases = charmap_aliases (directory, dirent);
 
 #if 0
       /* Add the code_set_name and the aliases.  */
@@ -807,6 +809,18 @@ write_charmaps (void)
     }
 
   charmap_closedir (dir);
+  *all_datap = all_data;
+}
+
+/* Write the names of all available character maps to stdout: those of
+   every charmap directory (_PATH_CHARMAP_DIRS), each name once.  */
+static void
+write_charmaps (void)
+{
+  void *all_data = NULL;
+
+  for (char *const *d = i18n_dirs (_PATH_CHARMAP_DIRS); *d != NULL; ++d)
+    write_charmaps_of (*d, &all_data);
 
   twalk (all_data, print_names);
 }

@@ -22,6 +22,7 @@
 #include <errno.h>
 #include <libintl.h>
 #include <limits.h>
+#include <paths.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -31,6 +32,7 @@
 #include "linereader.h"
 #include "charmap.h"
 #include "charmap-dir.h"
+#include "i18n-dirs.h"
 
 #include <assert.h>
 
@@ -123,9 +125,10 @@ charmap_read (const char *filename, int verbose, int error_not_found,
 		    }
 		}
 
-	      if (cmfile == NULL)
-		/* Try the default directory.  */
-		cmfile = cmlr_open (CHARMAP_PATH, filename, charmap_hash);
+	      /* Try the default directories.  */
+	      for (char *const *d = i18n_dirs (_PATH_CHARMAP_DIRS);
+		   cmfile == NULL && *d != NULL; ++d)
+		cmfile = cmlr_open (*d, filename, charmap_hash);
 	    }
 	}
 
@@ -142,51 +145,58 @@ charmap_read (const char *filename, int verbose, int error_not_found,
     {
       /* OK, one more try.  We also accept the names given to the
 	 character sets in the files.  Sometimes they differ from the
-	 file name.  */
-      CHARMAP_DIR *dir;
+	 file name.  In each default directory in turn, until one has
+	 it.  */
+      int found = 0;
 
-      dir = charmap_opendir (CHARMAP_PATH);
-      if (dir != NULL)
+      for (char *const *d = i18n_dirs (_PATH_CHARMAP_DIRS);
+	   !found && *d != NULL; ++d)
 	{
-	  const char *dirent;
+	  CHARMAP_DIR *dir;
 
-	  while ((dirent = charmap_readdir (dir)) != NULL)
+	  dir = charmap_opendir (*d);
+	  if (dir != NULL)
 	    {
-	      char **aliases;
-	      char **p;
-	      int found;
+	      const char *dirent;
 
-	      aliases = charmap_aliases (CHARMAP_PATH, dirent);
-	      found = 0;
-	      for (p = aliases; *p; p++)
-		if (strcasecmp (*p, filename) == 0)
-		  {
-		    found = 1;
-		    break;
-		  }
-	      charmap_free_aliases (aliases);
-
-	      if (found)
+	      while ((dirent = charmap_readdir (dir)) != NULL)
 		{
-		  struct linereader *cmfile;
+		  char **aliases;
+		  char **p;
 
-		  cmfile = cmlr_open (CHARMAP_PATH, dirent, charmap_hash);
-		  if (cmfile != NULL)
-		    result = parse_charmap (cmfile, verbose, be_quiet);
+		  aliases = charmap_aliases (*d, dirent);
+		  for (p = aliases; *p; p++)
+		    if (strcasecmp (*p, filename) == 0)
+		      {
+			found = 1;
+			break;
+		      }
+		  charmap_free_aliases (aliases);
 
-		  break;
+		  if (found)
+		    {
+		      struct linereader *cmfile;
+
+		      cmfile = cmlr_open (*d, dirent, charmap_hash);
+		      if (cmfile != NULL)
+			result = parse_charmap (cmfile, verbose, be_quiet);
+
+		      break;
+		    }
 		}
-	    }
 
-	  charmap_closedir (dir);
+	      charmap_closedir (dir);
+	    }
 	}
     }
 
   if (result == NULL && DEFAULT_CHARMAP != NULL)
     {
-      struct linereader *cmfile;
+      struct linereader *cmfile = NULL;
 
-      cmfile = cmlr_open (CHARMAP_PATH, DEFAULT_CHARMAP, charmap_hash);
+      for (char *const *d = i18n_dirs (_PATH_CHARMAP_DIRS);
+	   cmfile == NULL && *d != NULL; ++d)
+	cmfile = cmlr_open (*d, DEFAULT_CHARMAP, charmap_hash);
       if (cmfile != NULL)
 	result = parse_charmap (cmfile, verbose, be_quiet);
 
