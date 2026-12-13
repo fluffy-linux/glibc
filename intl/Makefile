@@ -41,6 +41,7 @@ ifeq ($(have-thread-library),yes)
 test-srcs += $(multithread-test-srcs)
 endif
 tests = \
+  tst-fluffy-textdomain-dirs \
   tst-gettext-c-utf8 \
   tst-gettext-nomem \
   tst-ngettext \
@@ -141,6 +142,7 @@ $(objpfx)tst-gettext5.out: $(gen-locales)
 $(objpfx)tst-gettext6.out: $(gen-locales)
 $(objpfx)tst-gettext-c-utf8.out: $(gen-locales)
 $(objpfx)tst-gettext-nomem.out: $(gen-locales)
+$(objpfx)tst-fluffy-textdomain-dirs.out: $(gen-locales)
 $(objpfx)tst-translit.out: $(gen-locales)
 endif
 

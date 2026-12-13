@@ -19,6 +19,11 @@
 # include <config.h>
 #endif
 
+#include <argz.h>
+#include <errno.h>
+#include <glob.h>
+#include <paths.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <sys/types.h>
 #include <stdlib.h>
@@ -50,6 +55,63 @@
 /* List of already loaded domains.  */
 static struct loaded_l10nfile *_nl_loaded_domains;
 
+/* The default search list (GLOB.md 3.2).  A program binds its domain to
+   its own package's directory (bindtextdomain (PACKAGE, LOCALEDIR):
+   /sw/<pkg>/share/locale), but Fluffy keeps a package's message
+   catalogs with its language's, in a package of their own
+   (/sw/lang-<language>/share/locale).  So a catalog is looked for in the
+   bound directory and then in every directory of _PATH_TEXTDOMAIN_DIRS,
+   expanded as every search list is: in byte order, directories only.
+   The packages under /sw do not change under a running process, so it is
+   expanded once, the first time a catalog is looked for, and kept: an
+   argz vector of DEFAULT_DIRLIST_LEN bytes, NULL and 0 if no package has
+   any.  Read and written with DEFAULT_DIRLIST_LOCK held.  */
+static char *default_dirlist;
+static size_t default_dirlist_len;
+static bool default_dirlist_expanded;
+__libc_lock_define_initialized (static, default_dirlist_lock)
+
+/* Append the directories of the default search list to the argz vector
+   *DIRLIST of *DIRLIST_LEN bytes, expanding the list if that is not done
+   yet.  Returns 0, or ENOMEM if memory ran out; the next call tries the
+   expansion again.  */
+static error_t
+default_dirlist_append (char **dirlist, size_t *dirlist_len)
+{
+  error_t err = 0;
+
+  __libc_lock_lock (default_dirlist_lock);
+  if (!default_dirlist_expanded)
+    {
+      glob64_t gl;
+      int r = __glob64_notilde (_PATH_TEXTDOMAIN_DIRS,
+				GLOB_PATHS | GLOB_ONLYDIR, NULL, &gl);
+      if (r == GLOB_NOSPACE)
+	err = ENOMEM;
+      else if (r == 0)
+	{
+	  /* (r is GLOB_NOMATCH if no package has catalogs: an empty
+	     list.)  */
+	  for (size_t i = 0; err == 0 && i < gl.gl_pathc; ++i)
+	    err = __argz_add (&default_dirlist, &default_dirlist_len,
+			      gl.gl_pathv[i]);
+	  __globfree64 (&gl);
+	  if (err != 0)
+	    {
+	      free (default_dirlist);
+	      default_dirlist = NULL;
+	      default_dirlist_len = 0;
+	    }
+	}
+      default_dirlist_expanded = err == 0;
+    }
+  if (err == 0)
+    err = __argz_append (dirlist, dirlist_len, default_dirlist,
+			 default_dirlist_len);
+  __libc_lock_unlock (default_dirlist_lock);
+  return err;
+}
+
 /* Return a data structure describing the message catalog described by
    the DOMAINNAME and CATEGORY parameters with respect to the currently
    established bindings.  */
@@ -80,20 +142,36 @@ _nl_find_domain (const char *dirname, char *locale,
 		(4) modifier
    */
 
+  /* The directories to look in: DIRNAME, the bound one, then every
+     package's (the default search list).  _nl_make_l10nflist looks for
+     each form of the locale's name in turn, the most specific first
+     (de_DE.UTF-8, ..., de_DE, ..., de), in each directory in order: of a
+     catalog two directories have under one name, the first one's is
+     taken, and a message it lacks is looked for in the next one's.  */
+  char *dirlist = NULL;
+  size_t dirlist_len = 0;
+  if (__argz_add (&dirlist, &dirlist_len, dirname) != 0
+      || default_dirlist_append (&dirlist, &dirlist_len) != 0)
+    {
+      free (dirlist);
+      return NULL;
+    }
+
   /* We need to protect modifying the _NL_LOADED_DOMAINS data.  */
   gl_rwlock_define_initialized (static, lock);
   gl_rwlock_rdlock (lock);
 
   /* If we have already tested for this locale entry there has to
      be one data set in the list of loaded domains.  */
-  retval = _nl_make_l10nflist (&_nl_loaded_domains, dirname,
-			       strlen (dirname) + 1, 0, locale, NULL, NULL,
-			       NULL, NULL, domainname, 0);
+  retval = _nl_make_l10nflist (&_nl_loaded_domains, dirlist, dirlist_len,
+			       0, locale, NULL, NULL, NULL, NULL, domainname,
+			       0);
 
   gl_rwlock_unlock (lock);
 
   if (retval != NULL)
     {
+      free (dirlist);
       /* We know something about this locale.  */
       int cnt;
 
@@ -125,7 +203,10 @@ _nl_find_domain (const char *dirname, char *locale,
       size_t len = strlen (alias_value) + 1;
       locale = (char *) malloc (len);
       if (locale == NULL)
-	return NULL;
+	{
+	  free (dirlist);
+	  return NULL;
+	}
 
       memcpy (locale, alias_value, len);
     }
@@ -141,10 +222,10 @@ _nl_find_domain (const char *dirname, char *locale,
 
       /* Create all possible locale entries which might be interested in
          generalization.  */
-      retval = _nl_make_l10nflist (&_nl_loaded_domains, dirname,
-				   strlen (dirname) + 1, mask, language,
-				   territory, codeset, normalized_codeset,
-				   modifier, domainname, 1);
+      retval = _nl_make_l10nflist (&_nl_loaded_domains, dirlist,
+				   dirlist_len, mask, language, territory,
+				   codeset, normalized_codeset, modifier,
+				   domainname, 1);
 
       gl_rwlock_unlock (lock);
 
@@ -175,6 +256,7 @@ _nl_find_domain (const char *dirname, char *locale,
   if (alias_value != NULL)
     free (locale);
 
+  free (dirlist);
   return retval;
 }
 
@@ -195,5 +277,10 @@ _nl_finddomain_subfreeres (void)
       free ((char *) here->filename);
       free (here);
     }
+
+  free (default_dirlist);
+  default_dirlist = NULL;
+  default_dirlist_len = 0;
+  default_dirlist_expanded = false;
 }
 #endif
