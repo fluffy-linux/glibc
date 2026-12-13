@@ -46,6 +46,7 @@ routines = \
 tests = \
   tst-C-locale \
   tst-duplocale \
+  tst-fluffy-locale-dirs \
   tst-locname \
   tst-newlocale \
   # tests
@@ -147,6 +148,15 @@ endif # $(build-shared) == yes
 endif
 
 include ../Rules
+
+# tst-fluffy-locale-dirs gives the packages of a /sw of its own these
+# locales, and runs locale -a.
+LOCALES := \
+  de_DE.UTF-8 \
+  en_US.UTF-8 \
+  # LOCALES
+include ../gen-locales.mk
+$(objpfx)tst-fluffy-locale-dirs.out: $(gen-locales) $(objpfx)locale
 
 programs/%-kw.h: programs/%-kw.gperf
 	cd programs \

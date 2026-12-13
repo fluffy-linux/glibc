@@ -44,6 +44,7 @@
 #define	_PATH_DEVNULL	"/dev/null"
 #define	_PATH_DRUM	"/dev/drum"
 #define	_PATH_GSHADOW	"/etc/gshadow"
+#define	_PATH_LOCALE_DIRS	"/sw/*/lib/locale"
 #define	_PATH_NSS_FILES_DIRS	"/etc:/sw/*/etc"
 #define	_PATH_VENDOR_HOSTCONF	"/sw/*/etc/host.conf"
 #define	_PATH_VENDOR_NSSWITCH_CONF	"/sw/*/etc/nsswitch.conf"

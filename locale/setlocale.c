@@ -254,8 +254,8 @@ setlocale (int category, const char *locale)
     {
       if (__argz_create_sep (locpath_var, ':',
 			     &locale_path, &locale_path_len) != 0
-	  || __argz_add_sep (&locale_path, &locale_path_len,
-			     _nl_default_locale_path, ':') != 0)
+	  || _nl_default_locale_path_append (&locale_path,
+					     &locale_path_len) != 0)
 	{
 	  __libc_rwlock_unlock (__libc_setlocale_lock);
 	  return NULL;
@@ -528,4 +528,6 @@ _nl_locale_subfreeres (void)
      The locales from the archive are not in the file list, so we have
      not called _nl_unload_locale on them above.  */
   _nl_archive_subfreeres ();
+
+  _nl_default_locale_path_freeres ();
 }

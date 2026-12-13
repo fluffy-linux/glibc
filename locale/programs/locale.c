@@ -25,10 +25,12 @@
 #include <errno.h>
 #include <error.h>
 #include <fcntl.h>
+#include <glob.h>
 #include <langinfo.h>
 #include <libintl.h>
 #include <limits.h>
 #include <locale.h>
+#include <paths.h>
 #include <search.h>
 #include <stdio.h>
 #include <stdio_ext.h>
@@ -307,6 +309,9 @@ print_names (const void *nodep, VISIT value, int level)
 }
 
 
+/* The directory of compiled locales scandir is reading.  */
+static const char *locale_dir;
+
 static int
 select_dirs (const struct dirent *dirent)
 {
@@ -321,10 +326,10 @@ select_dirs (const struct dirent *dirent)
       else
 	{
 	  struct stat64 st;
-	  char buf[sizeof (COMPLOCALEDIR)
+	  char buf[strlen (locale_dir) + 1
 		   + strlen (dirent->d_name) + 1];
 
-	  stpcpy (stpcpy (stpcpy (buf, COMPLOCALEDIR), "/"),
+	  stpcpy (stpcpy (stpcpy (buf, locale_dir), "/"),
 		  dirent->d_name);
 
 	  if (stat64 (buf, &st) == 0)
@@ -335,6 +340,45 @@ select_dirs (const struct dirent *dirent)
     }
 
   return result;
+}
+
+
+/* Read every directory of compiled locales, those of the default search
+   list (_PATH_LOCALE_DIRS), in its order, so that of a locale two
+   packages have, the one setlocale takes comes first.  Stores their
+   entries, each directory's sorted, in *DIRENTSP and the directory of
+   each in *DIRSP, and returns how many there are.  */
+static int
+scandir_locale_dirs (struct dirent ***direntsp, const char ***dirsp)
+{
+  struct dirent **dirents = NULL;
+  const char **dirs = NULL;
+  int ndirents = 0;
+  glob_t gl;
+
+  int r = glob (_PATH_LOCALE_DIRS, GLOB_PATHS | GLOB_ONLYDIR, NULL, &gl);
+  if (r == GLOB_NOSPACE)
+    error (1, ENOMEM, gettext ("while preparing output"));
+  for (size_t d = 0; r == 0 && d < gl.gl_pathc; ++d)
+    {
+      struct dirent **some;
+      locale_dir = gl.gl_pathv[d];
+      int n = scandir (locale_dir, &some, select_dirs, alphasort);
+      if (n <= 0)
+	continue;
+      dirents = xrealloc (dirents, (ndirents + n) * sizeof (*dirents));
+      dirs = xrealloc (dirs, (ndirents + n) * sizeof (*dirs));
+      memcpy (dirents + ndirents, some, n * sizeof (*dirents));
+      for (int i = 0; i < n; ++i)
+	dirs[ndirents + i] = gl.gl_pathv[d];
+      ndirents += n;
+      free (some);
+    }
+  /* GL is kept: DIRS points into it.  */
+
+  *direntsp = dirents;
+  *dirsp = dirs;
+  return ndirents;
 }
 
 
@@ -417,6 +461,7 @@ write_locales (void)
   char linebuf[80];
   void *all_data = NULL;
   struct dirent **dirents;
+  const char **dirs;
   int ndirents;
   int cnt;
   char *alias_path;
@@ -441,21 +486,20 @@ write_locales (void)
   if (write_archive_locales (&all_data, linebuf))
     first_locale = 0;
 
-  /* Now we can look for all files in the directory.  */
-  ndirents = scandir (COMPLOCALEDIR, &dirents, select_dirs,
-		      alphasort);
+  /* Now we can look for all files in the directories.  */
+  ndirents = scandir_locale_dirs (&dirents, &dirs);
   for (cnt = 0; cnt < ndirents; ++cnt)
     {
       /* Test whether at least the LC_CTYPE data is there.  Some
 	 directories only contain translations.  */
-      char buf[sizeof (COMPLOCALEDIR)
+      char buf[strlen (dirs[cnt]) + 1
 	       + strlen (dirents[cnt]->d_name)
 	       + sizeof "/LC_IDENTIFICATION"];
       char *enddir;
       struct stat64 st;
 
       stpcpy (enddir = stpcpy (stpcpy (stpcpy (buf,
-					       COMPLOCALEDIR),
+					       dirs[cnt]),
 					       "/"),
 			       dirents[cnt]->d_name),
 	      "/LC_IDENTIFICATION");
