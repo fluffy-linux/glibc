@@ -1002,7 +1002,16 @@ _nl_find_msg (struct loaded_l10nfile *domain_file,
 
 		      struct gconv_spec conv_spec;
 
-                      __gconv_create_spec (&conv_spec, charset, outcharset);
+		      if (__gconv_create_spec (&conv_spec, charset,
+					       outcharset) == NULL)
+			{
+			  /* No memory for the conversion's spec: a
+			     resource problem, as above.  (Unchecked, the
+			     spec's names were freed uninitialized.)  */
+			  gl_rwlock_unlock (domain->conversions_lock);
+			  free ((char *) encoding);
+			  return (char *) -1;
+			}
 
 		      /* We always want to use transliteration.  */
                       conv_spec.translit = true;

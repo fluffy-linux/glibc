@@ -42,6 +42,7 @@ test-srcs += $(multithread-test-srcs)
 endif
 tests = \
   tst-gettext-c-utf8 \
+  tst-gettext-nomem \
   tst-ngettext \
   # tests
 
@@ -139,6 +140,7 @@ $(objpfx)tst-gettext4.out: $(gen-locales)
 $(objpfx)tst-gettext5.out: $(gen-locales)
 $(objpfx)tst-gettext6.out: $(gen-locales)
 $(objpfx)tst-gettext-c-utf8.out: $(gen-locales)
+$(objpfx)tst-gettext-nomem.out: $(gen-locales)
 $(objpfx)tst-translit.out: $(gen-locales)
 endif
 
