@@ -36,6 +36,7 @@
 #include <string.h>
 
 #include <support/check.h>
+#include <support/namespace.h>
 #include <support/support.h>
 #include <support/temp_file.h>
 #include <support/xstdio.h>
