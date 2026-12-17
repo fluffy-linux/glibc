@@ -25,8 +25,8 @@
 #include <support/test-driver.h>
 #include <support/xunistd.h>
 
-#ifndef SQUASHFS_MAGIC
-# define SQUASHFS_MAGIC 0x73717368
+#ifndef EROFS_SUPER_MAGIC_V1
+# define EROFS_SUPER_MAGIC_V1 0xE0F5E1E2
 #endif
 
 static int
@@ -127,7 +127,7 @@ write_tiny_exit0_exe (const char *path)
 }
 
 static const char *
-discover_squash_prefix (char *buf, size_t buf_sz)
+discover_erofs_prefix (char *buf, size_t buf_sz)
 {
   const char *env_p = getenv ("FSWC_TEST_PREFIX");
   if (env_p != NULL)
@@ -152,8 +152,8 @@ discover_squash_prefix (char *buf, size_t buf_sz)
       if (sep == NULL)
         continue;
       const char *fstype = sep + 3;
-      if (strncmp (fstype, "squashfs ", 9) != 0
-          && strncmp (fstype, "squashfs\t", 9) != 0)
+      if (strncmp (fstype, "erofs ", 6) != 0
+          && strncmp (fstype, "erofs\t", 6) != 0)
         continue;
       const char *p = line;
       for (int f = 0; f < 4 && p < sep; ++f)
@@ -200,7 +200,7 @@ discover_squash_prefix (char *buf, size_t buf_sz)
           struct stat st;
           struct statfs sfs;
           if (lstat (sub, &st) == 0 && S_ISDIR (st.st_mode)
-              && statfs (sub, &sfs) == 0 && sfs.f_type == SQUASHFS_MAGIC)
+              && statfs (sub, &sfs) == 0 && sfs.f_type == EROFS_SUPER_MAGIC_V1)
             ++sq_cnt;
         }
       closedir (d);
@@ -263,7 +263,7 @@ do_test (int argc, char *argv[])
   bool have_good_cmd = write_tiny_exit0_exe (good_cmd);
 
   char sq_buf[512] = "";
-  const char *sq_pfx = discover_squash_prefix (sq_buf, sizeof (sq_buf));
+  const char *sq_pfx = discover_erofs_prefix (sq_buf, sizeof (sq_buf));
   char *cold_sym = xasprintf ("%s/cold_sq", tmp);
   if (sq_pfx != NULL)
     xsymlink (sq_pfx, cold_sym);

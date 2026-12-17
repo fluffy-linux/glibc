@@ -16,13 +16,13 @@
    License along with the GNU C Library; if not, see
    <https://www.gnu.org/licenses/>.  */
 
-/* What no synthetic prefix can show, checked where /sw holds SquashFS
+/* What no synthetic prefix can show, checked where /sw holds erofs
    package mounts (a Fluffy system, or swctl's build sandbox), and
    UNSUPPORTED elsewhere:
 
    - a fresh dynamically linked process leaves an index for /sw;
    - the index lists every entry of /sw, and seals exactly the packages
-     the rules allow (the root of a SquashFS mount, nothing mounted
+     the rules allow (the root of an erofs mount, nothing mounted
      beneath, every directory world-readable, no POSIX ACL), worked out
      here independently of the builder;
    - at least one package is sealed, so lookups do use the index (a
@@ -66,8 +66,8 @@
 #include <support/xunistd.h>
 
 #define PREFIX "/sw"
-#ifndef SQUASHFS_MAGIC
-# define SQUASHFS_MAGIC 0x73717368
+#ifndef EROFS_SUPER_MAGIC_V1
+# define EROFS_SUPER_MAGIC_V1 0xE0F5E1E2
 #endif
 #ifndef STATX_ATTR_MOUNT_ROOT
 # define STATX_ATTR_MOUNT_ROOT 0x2000
@@ -116,10 +116,10 @@ mounted_beneath (const char *name)
   return found;
 }
 
-/* Would the builder seal /sw/NAME?  Also counts the SquashFS mount roots
-   in *SQUASH.  */
+/* Would the builder seal /sw/NAME?  Also counts the erofs mount roots
+   in *EROFS.  */
 static bool
-should_seal (const char *name, int *squash)
+should_seal (const char *name, int *erofs)
 {
   char *path = xasprintf (PREFIX "/%s", name);
   struct statx stx;
@@ -129,9 +129,9 @@ should_seal (const char *name, int *squash)
       && (stx.stx_attributes & STATX_ATTR_MOUNT_ROOT))
     {
       struct statfs sfs;
-      if (statfs (path, &sfs) == 0 && sfs.f_type == SQUASHFS_MAGIC)
+      if (statfs (path, &sfs) == 0 && sfs.f_type == EROFS_SUPER_MAGIC_V1)
         {
-          ++*squash;
+          ++*erofs;
           tree_ok = true;
           seal = !mounted_beneath (name)
                  && nftw (path, check_dir, 16, FTW_PHYS) == 0 && tree_ok;
@@ -231,7 +231,7 @@ do_test (int argc, char *argv[])
   char **names = NULL;
   bool *seal = NULL;
   size_t n = 0;
-  int squash = 0;
+  int erofs = 0;
   for (struct dirent *e; (e = readdir (d)) != NULL; )
     {
       if (e->d_name[0] == '.')
@@ -239,15 +239,15 @@ do_test (int argc, char *argv[])
       names = xrealloc (names, (n + 1) * sizeof *names);
       seal = xrealloc (seal, (n + 1) * sizeof *seal);
       names[n] = xstrdup (e->d_name);
-      seal[n] = should_seal (e->d_name, &squash);
+      seal[n] = should_seal (e->d_name, &erofs);
       ++n;
     }
   closedir (d);
-  if (squash == 0)
-    FAIL_UNSUPPORTED ("no SquashFS package mounts in " PREFIX);
+  if (erofs == 0)
+    FAIL_UNSUPPORTED ("no erofs package mounts in " PREFIX);
   if (access ("/dev/shm", W_OK | X_OK) != 0)
     FAIL_UNSUPPORTED ("/dev/shm is not writable, so FSWC cannot work here");
-  printf ("info: %zu entries in " PREFIX ", %d SquashFS mounts\n", n, squash);
+  printf ("info: %zu entries in " PREFIX ", %d erofs mounts\n", n, erofs);
 
   /* A build declines while /sw changed within the current coarse-clock
      tick, so retry for a while.  */

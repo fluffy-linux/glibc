@@ -491,7 +491,7 @@ build_wide (const char *helper, const char *module)
   for (int i = 0; i < WIDE_FILLERS; ++i)
     {
       char *d = xasprintf ("filler-%04d", i);
-      char *f = xasprintf ("filler-%04d-1.0.squashfs", i);
+      char *f = xasprintf ("filler-%04d-1.0.erofs", i);
       mk_dir (d);
       mk_file (f, 0644);
       free (d);

@@ -24,8 +24,8 @@
 #include <support/xthread.h>
 #include <support/xunistd.h>
 
-#ifndef SQUASHFS_MAGIC
-# define SQUASHFS_MAGIC 0x73717368
+#ifndef EROFS_SUPER_MAGIC_V1
+# define EROFS_SUPER_MAGIC_V1 0xE0F5E1E2
 #endif
 
 #define NTHREADS 16
@@ -47,7 +47,7 @@ rm_child_cb (const char *fpath, const struct stat *sb, int tflag,
 }
 
 static const char *
-find_squash_prefix (char *pfx_out, size_t pfx_sz,
+find_erofs_prefix (char *pfx_out, size_t pfx_sz,
                     char *pkg_dir_out, size_t pkg_dir_sz)
 {
   const char *env_p = getenv ("FSWC_TEST_PREFIX");
@@ -68,7 +68,7 @@ find_squash_prefix (char *pfx_out, size_t pfx_sz,
               struct stat st;
               struct statfs sfs;
               if (lstat (sub, &st) == 0 && S_ISDIR (st.st_mode)
-                  && statfs (sub, &sfs) == 0 && sfs.f_type == SQUASHFS_MAGIC)
+                  && statfs (sub, &sfs) == 0 && sfs.f_type == EROFS_SUPER_MAGIC_V1)
                 {
                   snprintf (pfx_out, pfx_sz, "%s", env_p);
                   snprintf (pkg_dir_out, pkg_dir_sz, "%s", sub);
@@ -95,8 +95,8 @@ find_squash_prefix (char *pfx_out, size_t pfx_sz,
       if (sep == NULL)
         continue;
       const char *fstype = sep + 3;
-      if (strncmp (fstype, "squashfs ", 9) != 0
-          && strncmp (fstype, "squashfs\t", 9) != 0)
+      if (strncmp (fstype, "erofs ", 6) != 0
+          && strncmp (fstype, "erofs\t", 6) != 0)
         continue;
       const char *p = line;
       for (int f = 0; f < 4 && p < sep; ++f)
@@ -144,7 +144,7 @@ find_squash_prefix (char *pfx_out, size_t pfx_sz,
           struct stat st;
           struct statfs sfs;
           if (lstat (sub, &st) == 0 && S_ISDIR (st.st_mode)
-              && statfs (sub, &sfs) == 0 && sfs.f_type == SQUASHFS_MAGIC)
+              && statfs (sub, &sfs) == 0 && sfs.f_type == EROFS_SUPER_MAGIC_V1)
             {
               if (sq_cnt == 0)
                 snprintf (first_sub, sizeof (first_sub), "%s", sub);
@@ -256,7 +256,7 @@ do_test (int argc, char *argv[])
 
   char pfx_buf[512] = "";
   char pkg_dir_buf[768] = "";
-  const char *real_pfx = find_squash_prefix (pfx_buf, sizeof (pfx_buf),
+  const char *real_pfx = find_erofs_prefix (pfx_buf, sizeof (pfx_buf),
                                              pkg_dir_buf, sizeof (pkg_dir_buf));
   if (real_pfx == NULL)
     {

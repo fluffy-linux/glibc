@@ -28,8 +28,8 @@
 #include <support/test-driver.h>
 #include <support/xunistd.h>
 
-#ifndef SQUASHFS_MAGIC
-# define SQUASHFS_MAGIC 0x73717368
+#ifndef EROFS_SUPER_MAGIC_V1
+# define EROFS_SUPER_MAGIC_V1 0xE0F5E1E2
 #endif
 
 static bool
@@ -72,7 +72,7 @@ find_any_reg_file_rec (const char *dir, int depth, char *out, size_t out_sz)
 }
 
 static bool
-scan_prefix_for_squash_reg (const char *par, char *pkg_out, size_t pkg_sz,
+scan_prefix_for_erofs_reg (const char *par, char *pkg_out, size_t pkg_sz,
                             char *reg_out, size_t reg_sz)
 {
   DIR *d = opendir (par);
@@ -88,7 +88,7 @@ scan_prefix_for_squash_reg (const char *par, char *pkg_out, size_t pkg_sz,
       struct stat st;
       struct statfs sfs;
       if (lstat (sub, &st) == 0 && S_ISDIR (st.st_mode)
-          && statfs (sub, &sfs) == 0 && sfs.f_type == SQUASHFS_MAGIC
+          && statfs (sub, &sfs) == 0 && sfs.f_type == EROFS_SUPER_MAGIC_V1
           && find_any_reg_file_rec (sub, 0, reg_out, reg_sz))
         {
           snprintf (pkg_out, pkg_sz, "%s", de->d_name);
@@ -101,7 +101,7 @@ scan_prefix_for_squash_reg (const char *par, char *pkg_out, size_t pkg_sz,
 }
 
 static const char *
-find_squash_prefix_and_file (char *pfx_out, size_t pfx_sz,
+find_erofs_prefix_and_file (char *pfx_out, size_t pfx_sz,
                              char *pkg_out, size_t pkg_sz,
                              char *reg_out, size_t reg_sz)
 {
@@ -111,7 +111,7 @@ find_squash_prefix_and_file (char *pfx_out, size_t pfx_sz,
       if (strcmp (env_p, "none") == 0)
         return NULL;
       if (env_p[0] == '/'
-          && scan_prefix_for_squash_reg (env_p, pkg_out, pkg_sz, reg_out, reg_sz))
+          && scan_prefix_for_erofs_reg (env_p, pkg_out, pkg_sz, reg_out, reg_sz))
         {
           snprintf (pfx_out, pfx_sz, "%s", env_p);
           return pfx_out;
@@ -134,8 +134,8 @@ find_squash_prefix_and_file (char *pfx_out, size_t pfx_sz,
       if (sep == NULL)
         continue;
       const char *fstype = sep + 3;
-      if (strncmp (fstype, "squashfs ", 9) != 0
-          && strncmp (fstype, "squashfs\t", 9) != 0)
+      if (strncmp (fstype, "erofs ", 6) != 0
+          && strncmp (fstype, "erofs\t", 6) != 0)
         continue;
       const char *p = line;
       for (int f = 0; f < 4 && p < sep; ++f)
@@ -182,14 +182,14 @@ find_squash_prefix_and_file (char *pfx_out, size_t pfx_sz,
           struct stat st;
           struct statfs sfs;
           if (lstat (sub, &st) == 0 && S_ISDIR (st.st_mode)
-              && statfs (sub, &sfs) == 0 && sfs.f_type == SQUASHFS_MAGIC)
+              && statfs (sub, &sfs) == 0 && sfs.f_type == EROFS_SUPER_MAGIC_V1)
             ++sq_cnt;
         }
       closedir (d);
       if (sq_cnt > best_cnt)
         {
           char cpkg[260] = "", creg[1024] = "";
-          if (scan_prefix_for_squash_reg (par, cpkg, sizeof (cpkg),
+          if (scan_prefix_for_erofs_reg (par, cpkg, sizeof (cpkg),
                                           creg, sizeof (creg)))
             {
               best_cnt = sq_cnt;
@@ -416,7 +416,7 @@ do_test (int argc, char *argv[])
   char sq_pfx_buf[512] = "";
   char pkg_name[260] = "";
   char reg_file[1024] = "";
-  const char *sq_prefix = find_squash_prefix_and_file (sq_pfx_buf,
+  const char *sq_prefix = find_erofs_prefix_and_file (sq_pfx_buf,
                                                        sizeof (sq_pfx_buf),
                                                        pkg_name,
                                                        sizeof (pkg_name),
@@ -552,7 +552,7 @@ do_test (int argc, char *argv[])
 
     if (sq_prefix != NULL)
       {
-        /* O_CREAT | O_RDONLY on missing path in SquashFS -> EROFS or EACCES,
+        /* O_CREAT | O_RDONLY on missing path in erofs -> EROFS or EACCES,
            NEVER cached ENOENT!  */
         snprintf (pbuf, sizeof (pbuf), "%s/%s/fswc_rofs_creat_probe",
                   sq_prefix, pkg_name);
@@ -561,7 +561,7 @@ do_test (int argc, char *argv[])
         TEST_VERIFY (errno == EROFS || errno == EACCES || errno == EPERM);
       }
 
-    /* ENAMETOOLONG on 257-byte component (> SQUASHFS_NAME_LEN == 256) and
+    /* ENAMETOOLONG on 257-byte component (> EROFS_NAME_LEN == 255) and
        256-byte component on tmpfs/ext4/btrfs.  */
     char comp257[258];
     memset (comp257, 'x', 257);

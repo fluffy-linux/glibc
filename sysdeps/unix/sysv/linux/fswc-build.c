@@ -272,7 +272,7 @@ walk (struct build *b, int dirfd, size_t rel_len, uint32_t top, int depth)
 }
 
 /* Is the top-level directory NAME in PFD a sealed package: the root of a
-   SquashFS mount with nothing mounted beneath it?  Prefixes registered by
+   erofs mount with nothing mounted beneath it?  Prefixes registered by
    a test count every directory.  */
 static bool
 sealable (struct build *b, int pfd, const char *name)
@@ -297,7 +297,7 @@ sealable (struct build *b, int pfd, const char *name)
   struct fswc_statmount sm;
   if (INTERNAL_SYSCALL_CALL (statmount, &req, &sm, sizeof (sm), 0) != 0
       || !(sm.mask & FSWC_STATMOUNT_SB_BASIC)
-      || sm.sb_magic != FSWC_SQUASHFS_MAGIC)
+      || sm.sb_magic != FSWC_EROFS_MAGIC)
     return false;
   uint64_t one;
   struct fswc_mnt_id_req lreq =

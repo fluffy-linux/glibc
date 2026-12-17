@@ -33,7 +33,7 @@
 #define FSWC_MNT_ID_REQ_SIZE_VER1 32u
 #define FSWC_NS_GET_ID            _IOR (0xb7, 13, uint64_t)
 #define FSWC_PIDFD_GET_USER_NS    _IO (0xff, 9)
-#define FSWC_SQUASHFS_MAGIC       0x73717368u
+#define FSWC_EROFS_MAGIC          0xe0f5e1e2u
 
 #ifndef __NR_statmount
 # define __NR_statmount 457

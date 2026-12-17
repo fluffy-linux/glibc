@@ -45,7 +45,7 @@ touch_temp_reg (const char *path)
 }
 
 static const char *
-discover_squashfs_prefix (char *buf, size_t buf_sz)
+discover_erofs_prefix (char *buf, size_t buf_sz)
 {
   FILE *fp = fopen ("/proc/self/mountinfo", "re");
   if (fp == NULL)
@@ -59,7 +59,7 @@ discover_squashfs_prefix (char *buf, size_t buf_sz)
         continue;
       char fstype[64] = "";
       if (sscanf (sep + 3, "%63s", fstype) != 1
-          || strcmp (fstype, "squashfs") != 0)
+          || strcmp (fstype, "erofs") != 0)
         continue;
       unsigned id = 0, par = 0;
       char dev[64] = "", root[256] = "", mp[512] = "";
@@ -139,7 +139,7 @@ do_test (void)
   free (pattern);
 
   /* Verify wildcard fast paths vs uncached errfunc slow path on both the
-     guaranteed temp tree and (when present) any SquashFS parent prefix.  */
+     guaranteed temp tree and (when present) any erofs parent prefix.  */
   int dummy_err (const char *epath, int eerrno) { (void) epath; (void) eerrno; return 0; }
   static const char *const rel_pats[] =
     {
@@ -154,7 +154,7 @@ do_test (void)
       "/*/include/c++/backward"
     };
   char sq_buf[512];
-  const char *sq_pfx = discover_squashfs_prefix (sq_buf, sizeof (sq_buf));
+  const char *sq_pfx = discover_erofs_prefix (sq_buf, sizeof (sq_buf));
   const char *roots[2] = { tdir, sq_pfx };
   for (size_t r = 0; r < 2; ++r)
     {

@@ -235,7 +235,7 @@ do_test (int argc, char *argv[])
     FAIL_UNSUPPORTED ("cannot mount over " PREFIX ": %m");
   xmkdirp (PREFIX "/pkg/bin", 0755);
   xclose (xopen (PREFIX "/pkg/bin/cmd", O_WRONLY | O_CREAT, 0755));
-  xclose (xopen (PREFIX "/pkg-1.0.squashfs", O_WRONLY | O_CREAT, 0644));
+  xclose (xopen (PREFIX "/pkg-1.0.erofs", O_WRONLY | O_CREAT, 0644));
   next_tick ();
 
   /* This process started before the mount, so there is nothing yet.  */
