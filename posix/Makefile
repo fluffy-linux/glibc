@@ -257,6 +257,7 @@ tests := \
   tst-cpucount \
   tst-cpuset-dynamic \
   tst-cpuset-static \
+  tst-cs-path \
   tst-dir \
   tst-execl1 \
   tst-execl2 \
