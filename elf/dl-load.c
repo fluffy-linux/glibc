@@ -1833,148 +1833,59 @@ refuse_unsafe_preload (int fd, int mode, const char *buf)
    that glob and execvp share (GLOB.md 3.2).  Candidates the FSWC index
    proves absent cost no system call.  The walker's buffers are static:
    library search runs with dl_load_lock held, or before other threads
-   exist, and ld.so's stack budget is small.  */
+   exist, and ld.so's stack budget is small.  STAR_PATH is not open_path's
+   buffer, which is sized for its elements as written: a package name is
+   longer than the "*" it replaces.  */
 static char star_path[PATH_MAX];
 static char star_scratch[64 * 1024] __attribute__ ((aligned (8)));
-/* A candidate file: the package directory, a hwcaps subdirectory, and the
-   name.  open_path's buffer is sized for its elements as written, and a
-   package name is longer than the "*" it replaces.  */
-static char star_file[PATH_MAX];
-
-/* One prepared index query per hwcaps subdirectory: "<rest>/<capstr><name>"
-   is the same question for every package.  */
-#define STAR_QUERIES 8
-static struct fswc_query star_queries[STAR_QUERIES];
 
 struct star_search
 {
-  const char *name;
-  size_t namelen;
   int mode;
   struct filebuf *fbp;
   struct link_map *loader;
   int whatcode;
   bool *found_other_class;
-  char *buf;
-  size_t buflen;
   int fd;
+  size_t len;			/* Of FD's name, in STAR_PATH.  */
   bool fatal;
-  const struct fswc_index *prepared;  /* STAR_QUERIES are for this.  */
 };
 
 static bool
 star_candidate (const struct fswc_candidate *c, void *closure)
 {
   struct star_search *s = closure;
-  /* The directory itself is too long to open: ENAMETOOLONG, which (as
-     for any directory that cannot be opened) only skips it.  */
-  if (c->hint == FSWC_TOOLONG)
+  int fd = -1;
+  if (c->hint == FSWC_ABSENT)
+    __set_errno (ENOENT);
+  else if (c->hint == FSWC_TOOLONG)
+    __set_errno (ENAMETOOLONG);
+  else
     {
-      __set_errno (ENAMETOOLONG);
-      return true;
-    }
-  /* No such directory in this package.  Opening any file in it would
-     have failed, leaving the error of the last (plain, shortest) name.  */
-  if (c->hint == FSWC_ABSENT
-      || (c->hint > 0 && c->hint != DT_DIR && c->hint != DT_LNK))
-    {
-      __set_errno (c->len + 1 + s->namelen > sizeof star_file ? ENAMETOOLONG
-		   : c->hint == FSWC_ABSENT ? ENOENT : ENOTDIR);
-      return true;
-    }
-
-  for (size_t cnt = 0; cnt < ncapstr; ++cnt)
-    {
-      size_t need = c->len + 1 + s->namelen;
-#ifdef SHARED
-      need += capstr[cnt].len;
-#endif
-      if (need > sizeof star_file)
-	{
-	  /* open would fail with ENAMETOOLONG; carry on as below.  */
-	  __set_errno (ENAMETOOLONG);
-	  goto failed;
-	}
-      char *edp = __mempcpy (s->buf, c->path, c->len);
-      *edp++ = '/';
-#ifdef SHARED
-      size_t buflen = ((char *) __mempcpy (__mempcpy (edp, capstr[cnt].str,
-						      capstr[cnt].len),
-					   s->name, s->namelen)
-		       - s->buf);
-#else
-      size_t buflen = (char *) __mempcpy (edp, s->name, s->namelen) - s->buf;
-#endif
-      if (c->idx != NULL)
-	{
-	  /* The package-relative name, without the NUL.  */
-	  const char *rel = s->buf + c->rel_off;
-	  size_t rel_len = buflen - 1 - c->rel_off;
-	  int t;
-	  if (ncapstr <= STAR_QUERIES)
-	    {
-	      if (s->prepared != c->idx && cnt == 0)
-		{
-		  /* First indexed package: prepare every variant.  The
-		     relative names do not depend on the package, so build
-		     them from this one.  */
-		  for (size_t v = 0; v < ncapstr; ++v)
-		    {
-		      char *q = s->buf + c->len + 1;
-#ifdef SHARED
-		      q = __mempcpy (q, capstr[v].str, capstr[v].len);
-#endif
-		      q = __mempcpy (q, s->name, s->namelen);
-		      __fswc_query_prepare (&star_queries[v], c->idx, rel,
-					    q - 1 - rel);
-		    }
-		  s->prepared = c->idx;
-		  /* Rebuild this variant's name, overwritten above.  */
-		  edp = s->buf + c->len + 1;
-#ifdef SHARED
-		  __mempcpy (__mempcpy (edp, capstr[cnt].str, capstr[cnt].len),
-			     s->name, s->namelen);
-#else
-		  __mempcpy (edp, s->name, s->namelen);
-#endif
-		}
-	      t = (s->prepared == c->idx
-		   ? __fswc_query_answer (c->idx, &star_queries[cnt], c->top)
-		   : __fswc_lookup (c->idx, c->pkg, c->pkg_len, rel, rel_len));
-	    }
-	  else
-	    t = __fswc_lookup (c->idx, c->pkg, c->pkg_len, rel, rel_len);
-	  if (t == FSWC_ABSENT)
-	    {
-	      __set_errno (ENOENT);
-	      continue;
-	    }
-	}
-
       if (__glibc_unlikely (GLRO(dl_debug_mask) & DL_DEBUG_LIBS))
-	_dl_debug_printf ("  trying file=%s\n", s->buf);
+	_dl_debug_printf ("  trying file=%s\n", c->path);
+      fd = open_verify (c->path, -1, s->fbp, s->loader, s->whatcode,
+			s->mode, s->found_other_class, false);
+      fd = refuse_unsafe_preload (fd, s->mode, c->path);
+    }
+  if (fd != -1)
+    {
+      s->fd = fd;
+      s->len = c->len;
+      return false;
+    }
 
-      int fd = open_verify (s->buf, -1, s->fbp, s->loader, s->whatcode,
-			    s->mode, s->found_other_class, false);
-      fd = refuse_unsafe_preload (fd, s->mode, s->buf);
-      if (fd != -1)
+  /* As for any directory: keep searching only if the file does not
+     exist or cannot be accessed, or the directory does not exist.  */
+  if (errno != ENOENT && errno != EACCES && errno != ENOTDIR
+      && c->path != NULL)
+    {
+      struct __stat64_t64 st;
+      star_path[c->dir_len] = '\0';
+      if (__stat64_time64 (star_path, &st) == 0 && S_ISDIR (st.st_mode))
 	{
-	  s->fd = fd;
-	  s->buflen = buflen;
+	  s->fatal = true;
 	  return false;
-	}
-
-    failed:
-      /* As for any directory: keep searching only if the file does not
-	 exist or cannot be accessed, or the directory does not exist.  */
-      if (errno != ENOENT && errno != EACCES && errno != ENOTDIR)
-	{
-	  struct __stat64_t64 st;
-	  if (__stat64_time64 (c->path, &st) == 0 && S_ISDIR (st.st_mode))
-	    {
-	      s->fatal = true;
-	      return false;
-	    }
 	}
     }
   return true;
@@ -2029,15 +1940,17 @@ open_path (const char *name, size_t namelen, int mode,
 	{
 	  struct star_search s =
 	    {
-	      .name = name, .namelen = namelen, .mode = mode, .fbp = fbp,
-	      .loader = loader, .whatcode = whatcode,
-	      .found_other_class = found_other_class, .buf = star_file,
+	      .mode = mode, .fbp = fbp, .loader = loader,
+	      .whatcode = whatcode, .found_other_class = found_other_class,
 	      .fd = -1,
 	    };
 	  /* Under LD_AUDIT or LD_DEBUG=libs every candidate must be tried,
 	     as the plain walk would.  */
 	  struct fswc_call call =
 	    {
+#ifdef SHARED
+	      .subdirs = capstr, .num_subdirs = ncapstr,
+#endif
 	      .no_index = ((GLRO(dl_debug_mask) & DL_DEBUG_LIBS) != 0
 #ifdef SHARED
 			   || GLRO(dl_naudit) != 0
@@ -2046,15 +1959,15 @@ open_path (const char *name, size_t namelen, int mode,
 	    };
 	  any = 1;
 	  __set_errno (ENOENT);
-	  __fswc_walk (&call, this_dir->dirname, this_dir->dirnamelen - 1, "",
+	  __fswc_walk (&call, this_dir->dirname, this_dir->dirnamelen - 1, name,
 		       star_path, sizeof star_path, star_scratch,
 		       sizeof star_scratch, star_candidate, &s);
 	  if (s.fd != -1)
 	    {
-	      *realname = (char *) malloc (s.buflen);
+	      *realname = (char *) malloc (s.len + 1);
 	      if (*realname != NULL)
 		{
-		  memcpy (*realname, star_file, s.buflen);
+		  memcpy (*realname, star_path, s.len + 1);
 		  dl_scratch_buffer_free (&scratch);
 		  return s.fd;
 		}

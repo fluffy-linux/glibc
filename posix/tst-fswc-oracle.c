@@ -213,12 +213,16 @@ static const char *wide, *deep;
    kept a name above one it left out would lose packages.  */
 static const char *jumble;
 
+/* MANY has more packages than execvp's 8 KiB buffer holds answers for,
+   one byte each.  */
+static const char *many;
+
 /* LOCKED can be searched but not listed (mode 0300), so the plain walk
    finds no packages in it, though LOCKED/pkg/bin/lockedcmd exists; no
    index can be built for it.  TLINK is a symbolic link to TREE: FSWC
    indexes no prefix through a symlink, so it is always walked.  */
 static const char *locked, *tlink;
-enum { JUMBLE_PACKAGES = 600 };
+enum { JUMBLE_PACKAGES = 600, MANY_PACKAGES = 9000 };
 
 /* The prefix the mk_* helpers below create things in.  */
 static const char *cur_root;
@@ -500,6 +504,8 @@ build_wide (const char *helper, const char *module)
   mk_copy (helper, "m-mid/bin/wmid", 0755);
   mk_copy (helper, "zzz-last/bin/wlast", 0755);
   mk_copy (module, "zzz-last/lib/tst-fswc-oracle-wide.so", 0755);
+  /* A search that finds nothing ends with ENOTDIR here.  */
+  mk_file ("zzzz-bin-is-a-file/bin", 0644);
   cur_root = tree;
 }
 
@@ -537,6 +543,28 @@ build_jumble (const char *helper)
         TEST_COMPARE (errno, EEXIST);     /* A repeated name; harmless.  */
       free (dir);
     }
+  /* The first package: a search that finds nothing starts with ENOTDIR,
+     but ends with ENOENT.  */
+  mk_file ("!bin-is-a-file/bin", 0644);
+  /* The last package, whose name leaves the least room (long_element).  */
+  char name[NAME_MAX + 1];
+  memset (name, '~', NAME_MAX);
+  name[NAME_MAX] = '\0';
+  mk_dir (name);
+  cur_root = tree;
+}
+
+static void
+build_many (const char *helper)
+{
+  cur_root = many;
+  for (int i = 0; i < MANY_PACKAGES; ++i)
+    {
+      char *name = xasprintf ("p%04d", i);
+      mk_dir (name);
+      free (name);
+    }
+  mk_copy (helper, "z/bin/manycmd", 0755);
   cur_root = tree;
 }
 
@@ -801,7 +829,7 @@ expected_exec (const char *name, int *err)
                 {
                   struct stat st;
                   if (ref_stat (g.gl_pathv[i], &st) == 0
-                      && S_ISDIR (st.st_mode))
+                      ? S_ISDIR (st.st_mode) : errno == ENAMETOOLONG)
                     cands[ncands++] = xasprintf ("%s%s/%s", g.gl_pathv[i],
                                                  rest, name);
                 }
@@ -1027,6 +1055,22 @@ static const char *const wide_names[] =
   { "wfirst", "wmid", "wlast", "missing", NULL };
 static const char *const deep_names[] = { "deepcmd", "missing", NULL };
 static const char *const jumble_names[] = { "jcmd", "missing", NULL };
+static const char *const missing_names[] = { "missing", NULL };
+static const char *const many_names[] = { "manycmd", "missing", NULL };
+
+/* PREFIX and START, then PAD (two bytes) until ROOM bytes or one less are
+   left of PATH_MAX, then END.  */
+static char *
+long_element (const char *prefix, const char *start, const char *pad,
+              size_t room, const char *end)
+{
+  char *elem = xmalloc (PATH_MAX);
+  size_t len = sprintf (elem, "%s%s", prefix, start);
+  while (len < PATH_MAX - room)
+    len += sprintf (elem + len, "%s", pad);
+  strcpy (elem + len, end);
+  return elem;
+}
 
 /* dlopen probes.  */
 
@@ -1117,9 +1161,10 @@ get_hook (void)
 
 /* Put the FSWC index for the tree into STATE, and prove it is there.  */
 /* Ways to damage a published index (parent_corrupt), each of which a
-   fresh process must reject, except "body", which it must survive.  */
+   fresh process must reject, except "body", which it must survive, and
+   "postings", which must send it to the kernel for every answer.  */
 static const char *const corrupt_kinds[] =
-  { "truncated", "half", "header", "mode", "symlink", "body" };
+  { "truncated", "half", "header", "mode", "symlink", "body", "postings" };
 
 static bool
 is_corrupt_kind (const char *state)
@@ -1156,7 +1201,7 @@ build_index (void)
 static void
 others_hook (int op)
 {
-  const char *const others[] = { wide, jumble };
+  const char *const others[] = { wide, jumble, many };
   for (size_t i = 0; i < array_length (others); ++i)
     if (op == HOOK_BUILD)
       TEST_COMPARE (build_index_of (others[i]), 0);
@@ -1197,7 +1242,8 @@ enter_state (const char *state)
   if (is_corrupt_kind (state))
     {
       /* The parent damaged the index this process now finds.  */
-      TEST_COMPARE (fswc_hook (tree, HOOK_CHECK), ENOENT);
+      TEST_COMPARE (fswc_hook (tree, HOOK_CHECK),
+                    strcmp (state, "postings") == 0 ? 0 : ENOENT);
       return;
     }
   if (strcmp (state, "mount") == 0)
@@ -1225,6 +1271,7 @@ enter_state (const char *state)
       fswc_hook (wide, HOOK_BUILD);
       fswc_hook (deep, HOOK_BUILD);
       fswc_hook (jumble, HOOK_BUILD);
+      fswc_hook (many, HOOK_BUILD);
       return;
     }
 
@@ -1299,6 +1346,24 @@ check_tried (const char *log)
   free (text);
 }
 
+/* Of TREE's packages, which come first in the list, B is the first with a
+   lib directory, and _u the next.  */
+static void
+check_ended (const char *log)
+{
+  int fd = open (log, O_RDONLY);
+  TEST_VERIFY_EXIT (fd >= 0);
+  char *text = slurp (fd);
+  xclose (fd);
+  char *first = xasprintf ("%s/B/lib/%s", tree, toolong_name);
+  char *next = xasprintf ("%s/_u/lib/%s", tree, toolong_name);
+  TEST_VERIFY (strstr (text, first) != NULL);
+  TEST_VERIFY (strstr (text, next) == NULL);
+  free (next);
+  free (first);
+  free (text);
+}
+
 static void
 tried_probe (const char *state)
 {
@@ -1311,6 +1376,11 @@ tried_probe (const char *state)
               ? xasprintf ("%s.%d", getenv ("LD_DEBUG_OUTPUT"), (int) getpid ())
               : xstrdup (getenv ("FSWC_ORACLE_AUDIT_LOG"));
   check_tried (log);
+  /* A name too long for any directory ends the search of a list at the
+     first directory there is, with a "*" as without.  */
+  h = dlopen (toolong_name, RTLD_NOW);
+  TEST_VERIFY (h == NULL);
+  check_ended (log);
   free (log);
   fswc_hook (tree, HOOK_REMOVE);
 }
@@ -1393,6 +1463,7 @@ rebuilder (const char *stop)
 static int
 worker (const char *state)
 {
+  memset (toolong_name, 'q', NAME_MAX + 1);
   if (strcmp (state, "debug") == 0 || strcmp (state, "audit") == 0)
     {
       get_hook ();
@@ -1436,19 +1507,34 @@ worker (const char *state)
       xasprintf ("%s/./a/bin:%s/../sw/B/bin", tree, tree),
       /* Directly under the root.  */
       xstrdup ("/*/fswc-oracle-no-such-dir"),
+      /* A directory name too long for the kernel: ENAMETOOLONG, not
+         ENOENT.  */
+      xasprintf ("%s/*/%s", tree, toolong_name),
+      /* The same for a path too long in some packages, the last of all
+         among them: with what follows the package's name, and with the
+         name alone.  */
+      long_element (jumble, "/*", "/q", 160, ""),
+      long_element (jumble, "", "/.", 100, "/*/bin"),
+      /* A directory that is too long with any of the names.  */
+      long_element (tree, "/a/bin", "/.", 4, ""),
+      /* Slow to walk, and only worth it with an index (below).  */
+      xasprintf ("%s/*/bin", many),
     };
   const char *const *names[] =
     { tree_names, tree_names, tree_names, tree_names, wide_names,
       deep_names, jumble_names, tree_names, top_names, locked_names,
-      tree_names, tree_names, wide_names };
-  memset (toolong_name, 'q', NAME_MAX + 1);
+      tree_names, tree_names, wide_names, missing_names, missing_names,
+      jumble_names, tree_names, many_names };
+  _Static_assert (array_length (names) == array_length (paths),
+                  "names for each element");
+  size_t num_paths = array_length (paths) - (strcmp (state, "valid") != 0);
   for (int pass = 0; pass < 2; ++pass)
     {
       TEST_VERIFY_EXIT (setlocale (LC_ALL, "en_US.UTF-8") != NULL);
       glob_probes ();
       TEST_VERIFY_EXIT (setlocale (LC_ALL, "C") != NULL);
       glob_probes ();
-      for (size_t i = 0; i < array_length (paths); ++i)
+      for (size_t i = 0; i < num_paths; ++i)
         {
           search_path = paths[i];
           TEST_COMPARE (setenv ("PATH", search_path, 1), 0);
@@ -1475,8 +1561,8 @@ worker (const char *state)
 
 /* Re-run this program as a worker in a fresh process, through the same
    loader invocation the test harness used, with LD_LIBRARY_PATH (which
-   carries the tree's wildcard library directory) folded into
-   --library-path.  */
+   carries the tree's wildcard library directory) ahead of the directories
+   in --library-path.  */
 static pid_t
 spawn_worker (char *self, const char *state)
 {
@@ -1507,7 +1593,7 @@ spawn_worker (char *self, const char *state)
             && w->argv[i + 1] != NULL)
           {
             ((char **) w->argv)[i + 1]
-              = xasprintf ("%s:%s", w->argv[i + 1], llp);
+              = xasprintf ("%s:%s", llp, w->argv[i + 1]);
             break;
           }
       execve (w->path, w->argv, w->envp);
@@ -1620,6 +1706,21 @@ parent_corrupt (char *self, const char *kind)
           unsigned char c = body ? (unsigned char) x : 0xa5;
           TEST_COMPARE (pwrite (fd, &c, 1, off), 1);
         }
+      xclose (fd);
+    }
+  else if (strcmp (kind, "postings") == 0)
+    {
+      /* Each path's postings start past the end of all postings, or end
+         there.  */
+      int fd = xopen (idx, O_RDWR, 0);
+      uint32_t paths[2];        /* num_paths, paths_off: bytes 88..95.  */
+      TEST_COMPARE (pread (fd, paths, sizeof paths, 88), sizeof paths);
+      uint32_t bad = UINT32_MAX;
+      for (uint32_t i = 0; i < paths[0]; ++i)
+        /* struct fswc_path's posting (byte 8 of 16) or count (12).  */
+        TEST_COMPARE (pwrite (fd, &bad, sizeof bad,
+                              paths[1] + i * 16 + 8 + i % 2 * 4),
+                      sizeof bad);
       xclose (fd);
     }
   if (strcmp (kind, "mode") == 0)
@@ -1795,6 +1896,7 @@ do_test (int argc, char *argv[])
       wide = getenv ("FSWC_ORACLE_WIDE");
       deep = getenv ("FSWC_ORACLE_DEEP");
       jumble = getenv ("FSWC_ORACLE_JUMBLE");
+      many = getenv ("FSWC_ORACLE_MANY");
       locked = getenv ("FSWC_ORACLE_LOCKED");
       tlink = getenv ("FSWC_ORACLE_TLINK");
       return worker (getenv ("FSWC_ORACLE_STATE"));
@@ -1811,6 +1913,9 @@ do_test (int argc, char *argv[])
   char *jumble_root = xasprintf ("%s/jumble", tmp);
   xmkdir (jumble_root, 0755);
   jumble = jumble_root;
+  char *many_root = xasprintf ("%s/many", tmp);
+  xmkdir (many_root, 0755);
+  many = many_root;
   char *helper = xasprintf ("%s/posix/tst-fswc-oracle-exec",
                             support_objdir_root);
   char *module = xasprintf ("%s/posix/tst-fswc-oracle-mod.so",
@@ -1819,6 +1924,7 @@ do_test (int argc, char *argv[])
   build_wide (helper, module);
   build_deep (helper, module);
   build_jumble (helper);
+  build_many (helper);
   char *locked_root = xasprintf ("%s/locked", tmp);
   locked = locked_root;
   cur_root = locked;
@@ -1832,6 +1938,7 @@ do_test (int argc, char *argv[])
   TEST_COMPARE (setenv ("FSWC_ORACLE_WIDE", wide, 1), 0);
   TEST_COMPARE (setenv ("FSWC_ORACLE_DEEP", deep, 1), 0);
   TEST_COMPARE (setenv ("FSWC_ORACLE_JUMBLE", jumble, 1), 0);
+  TEST_COMPARE (setenv ("FSWC_ORACLE_MANY", many, 1), 0);
   TEST_COMPARE (setenv ("FSWC_ORACLE_LOCKED", locked, 1), 0);
   TEST_COMPARE (setenv ("FSWC_ORACLE_TLINK", tlink, 1), 0);
   /* DEEP's candidates are longer than the element as written by up to
@@ -1863,6 +1970,7 @@ do_test (int argc, char *argv[])
   fswc_hook (wide, HOOK_REMOVE);
   fswc_hook (deep, HOOK_REMOVE);
   fswc_hook (jumble, HOOK_REMOVE);
+  fswc_hook (many, HOOK_REMOVE);
 
   for (size_t i = 0; i < array_length (corrupt_kinds); ++i)
     {

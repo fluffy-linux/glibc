@@ -115,9 +115,9 @@ struct build
 };
 
 static bool
-collect_mount (uint64_t id, void *closure)
+collect_mounts (const uint64_t *ids, size_t n, void *closure)
 {
-  return push (closure, &id, sizeof (id)) != NULL;
+  return push (closure, ids, n * sizeof (*ids)) != NULL;
 }
 
 /* Byte-order comparison of two names in NAMES.  */
@@ -353,7 +353,8 @@ scan (struct build *b)
     }
 
   /* Walk each sealed package; a package that cannot be walked completely
-     stays unsealed and its partial entries are dropped.  */
+     stays unsealed and its partial entries are dropped.  A hidden one, which
+     no "*" matches, always does: the reader counts on it.  */
   for (size_t i = 0; ok && i < ntop; ++i)
     {
       char name[NAME_MAX + 1];
@@ -361,7 +362,7 @@ scan (struct build *b)
       name[tops[i].name_len] = '\0';
       if (tops[i].d_type == DT_UNKNOWN)
         tops[i].d_type = dtype_of (pfd, name);
-      if (!sealable (b, pfd, name))
+      if (name[0] == '.' || !sealable (b, pfd, name))
         continue;
       long fd = INTERNAL_SYSCALL_CALL (openat, pfd, name,
                                        O_RDONLY | O_DIRECTORY | O_NOFOLLOW
@@ -714,7 +715,7 @@ static bool
 same_mounts (const struct build *b)
 {
   struct arena now = { 0 };
-  bool ok = __fswc_each_mount_beneath (b->state.mnt_id, collect_mount, &now)
+  bool ok = __fswc_mounts_beneath (b->state.mnt_id, collect_mounts, &now)
             && now.used == b->mounts.used
             && memcmp (now.base, b->mounts.base, now.used) == 0;
   release (&now);
@@ -762,7 +763,7 @@ build_one (const struct fswc_prefix *prefix)
           && b->state.ctime_nsec >= (uint32_t) now.tv_nsec))
     goto out;
 
-  if (!__fswc_each_mount_beneath (b->state.mnt_id, collect_mount, &b->mounts)
+  if (!__fswc_mounts_beneath (b->state.mnt_id, collect_mounts, &b->mounts)
       || !scan (b))
     goto out;
 

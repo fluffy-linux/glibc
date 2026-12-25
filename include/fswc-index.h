@@ -155,14 +155,13 @@ struct fswc_shared
   struct fswc_miss misses[FSWC_MAX_PREFIXES];
 };
 
-/* Answers of __fswc_lookup besides a d_type (DT_DIR, DT_REG, ...).  */
+/* Answers besides a d_type (DT_DIR, DT_REG, ...).  */
 #define FSWC_ABSENT  0                   /* Nothing there: ENOENT.  */
 #define FSWC_KERNEL  (-1)                /* Ask the kernel.  */
 #define FSWC_TOOLONG (-2)                /* A search-list candidate longer
                                             than the walker's path buffer
                                             (PATH_MAX): trying it would
-                                            give ENAMETOOLONG.  Its PATH is
-                                            NULL.  */
+                                            give ENAMETOOLONG.  */
 
 /* Return the index for the directory PREFIX (LEN bytes, absolute, no
    trailing slash) for the current euid, validated against the kernel
@@ -178,41 +177,6 @@ extern const struct fswc_index *__fswc_index_peek (const char *prefix,
                                                    size_t len)
   attribute_hidden;
 
-/* A relative path looked up once in an index, then answered per package
-   cheaply: a search list asks the same question of every package.  */
-#define FSWC_QUERY_DEPTH 7
-struct fswc_query
-{
-  int fixed;                    /* If nonzero, the answer for every sealed
-                                   package (DT_DIR for the package itself,
-                                   FSWC_KERNEL for a path that is not plain
-                                   or is too deep).  */
-  const struct fswc_path *exact;  /* The path's entry, or NULL.  */
-  unsigned int num_ancestors;
-  const struct fswc_path *ancestors[FSWC_QUERY_DEPTH];  /* Nearest first;
-                                                           only those some
-                                                           package has.  */
-};
-
-extern void __fswc_query_prepare (struct fswc_query *q,
-                                  const struct fswc_index *idx,
-                                  const char *rel, size_t rel_len)
-  attribute_hidden;
-
-/* What is at <prefix>/<package TOP>/<Q's path>?  */
-extern int __fswc_query_answer (const struct fswc_index *idx,
-                                const struct fswc_query *q, uint32_t top)
-  attribute_hidden;
-
-/* What is at <prefix>/PKG/REL in IDX?  PKG is one path component; REL
-   may be empty (the package itself).  */
-extern int __fswc_lookup (const struct fswc_index *idx,
-                          const char *pkg, size_t pkg_len,
-                          const char *rel, size_t rel_len)
-  attribute_hidden;
-
-/* Per-call state of a wildcard expansion: the prefix validated last, and
-   its index (NULL if none is valid).  Zero-initialize before the call.  */
 /* A caller's way of listing a directory (glob's GLOB_ALTDIRFUNC hooks).
    NEXT returns each name in turn, then NULL.  */
 struct fswc_lister
@@ -223,6 +187,8 @@ struct fswc_lister
   void *closure;
 };
 
+/* Per-call state of a wildcard expansion: the prefix validated last, and
+   its index (NULL if none is valid).  Zero-initialize before the call.  */
 struct fswc_call
 {
   const void *prefix;
@@ -236,6 +202,13 @@ struct fswc_call
   bool no_index;                /* Visit every candidate the plain walk
                                    would (ld.so under LD_AUDIT or
                                    LD_DEBUG=libs, which must see them).  */
+  const struct r_strlenpair *subdirs;   /* If set, look for the file in these
+                                           subdirectories of each directory a
+                                           "*" gives, one after the other
+                                           ("" is the directory itself, others
+                                           end in a slash): ld.so's
+                                           glibc-hwcaps.  */
+  size_t num_subdirs;
 };
 
 /* Does the search-list element P[0..LEN) have a component that is exactly
@@ -253,19 +226,16 @@ __fswc_has_star (const char *p, size_t len)
 /* One candidate of a search-list element, for __fswc_walk's VISIT.  */
 struct fswc_candidate
 {
-  const char *path;             /* NUL-terminated; NULL for FSWC_TOOLONG.  */
+  const char *path;             /* NUL-terminated.  With FSWC_TOOLONG, only
+                                   its directory, or NULL if that is too long
+                                   already.  With FSWC_ABSENT, NULL if this
+                                   stands for the absent candidates left
+                                   out.  */
   size_t len;
+  size_t dir_len;               /* Of the element's directory, which PATH
+                                   starts with.  */
   int hint;                     /* A d_type, FSWC_ABSENT, FSWC_KERNEL, or
                                    FSWC_TOOLONG.  */
-  /* For a candidate in a package of an indexed prefix: the index, the
-     package's name, and where in PATH the package-relative part starts
-     (just past PKG's "/"; may be LEN + 1), so that a consumer can look up
-     further names in the same package.  IDX is NULL otherwise.  */
-  const struct fswc_index *idx;
-  const char *pkg;
-  size_t pkg_len;
-  uint32_t top;                 /* PKG's position in IDX's top list.  */
-  size_t rel_off;
 };
 
 /* What lstat (FOLLOW false) or stat (FOLLOW true) would say about PATH,
@@ -282,14 +252,15 @@ extern int __fswc_answer (struct fswc_call *call, const char *path,
    in order (byte order within the element), VISIT gets the path and a
    hint: a d_type when the index proves what is there, FSWC_ABSENT when it
    proves nothing is, FSWC_KERNEL when only the kernel knows, or
-   FSWC_TOOLONG when the path does not fit in PATH_CAP.  Absent and
-   too-long candidates are reported too, so that a consumer can account
-   for them exactly as the plain walk would (execvp's errno).  VISIT
-   returns false to stop.  PATH is a buffer of PATH_CAP bytes for building candidates;
-   SCRATCH (SCRATCH_CAP bytes, at least 4 KiB, 8-byte aligned) holds a
-   directory listing when there is no valid index.  Never allocates,
-   locks (with CALL->no_lock), or consults the locale.  Returns 1 if
-   VISIT stopped it, else 0.  */
+   FSWC_TOOLONG when the path does not fit in PATH_CAP.  Too-long
+   candidates are reported too, and so is an absent one if no other comes
+   after it, so that a consumer ends with the error the plain walk would
+   (execvp's errno, that of the last candidate).  VISIT returns false to
+   stop.  PATH is a buffer of PATH_CAP bytes for building candidates;
+   SCRATCH (SCRATCH_CAP bytes, at least 4 KiB, 8-byte aligned) holds the
+   index's answers, or, without a valid one, a directory listing.  Never
+   allocates, locks (with CALL->no_lock), or consults the locale.  Returns
+   1 if VISIT stopped it, else 0.  */
 extern int __fswc_walk (struct fswc_call *call, const char *elem,
                         size_t len, const char *file, char *path,
                         size_t path_cap, char *scratch, size_t scratch_cap,

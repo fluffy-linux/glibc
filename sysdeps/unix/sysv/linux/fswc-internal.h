@@ -85,12 +85,13 @@ extern bool __fswc_prefix_state (const char *prefix,
 extern bool __fswc_mntns_id (uint64_t mnt_id, uint64_t *out) attribute_hidden;
 extern bool __fswc_userns_id (uint64_t *out) attribute_hidden;
 
-/* Visit, in ascending order, the ID of every mount beneath MNT_ID.  Stops
-   early if VISIT returns false.  Returns false if listmount failed or
-   VISIT stopped it.  */
-extern bool __fswc_each_mount_beneath (uint64_t mnt_id,
-                                       bool (*visit) (uint64_t, void *),
-                                       void *closure) attribute_hidden;
+/* Give VISIT the IDs of all mounts beneath MNT_ID, in ascending order,
+   some at a time.  Stops early if VISIT returns false.  Returns false if
+   listmount failed or VISIT stopped it.  */
+extern bool __fswc_mounts_beneath (uint64_t mnt_id,
+                                   bool (*visit) (const uint64_t *ids,
+                                                  size_t n, void *closure),
+                                   void *closure) attribute_hidden;
 
 /* Open the per-identity directory, creating it if CREATE.  Returns -1
    unless it is a 0700 directory owned by EUID.  */

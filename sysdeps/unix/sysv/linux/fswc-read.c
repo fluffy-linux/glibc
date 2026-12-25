@@ -26,6 +26,7 @@
 #include <paths.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/param.h>
 #include <sys/stat.h>
 #include <sysdep.h>
 #include <unistd.h>
@@ -216,21 +217,20 @@ __fswc_userns_id (uint64_t *out)
 }
 
 bool
-__fswc_each_mount_beneath (uint64_t mnt_id, bool (*visit) (uint64_t, void *),
-                           void *closure)
+__fswc_mounts_beneath (uint64_t mnt_id,
+                       bool (*visit) (const uint64_t *, size_t, void *),
+                       void *closure)
 {
-  uint64_t ids[32];
+  uint64_t ids[112];            /* As many as ld.so's stack allows.  */
   struct fswc_mnt_id_req req =
     { .size = FSWC_MNT_ID_REQ_SIZE_VER1, .mnt_id = mnt_id, .param = 0 };
   for (;;)
     {
       long n = INTERNAL_SYSCALL_CALL (listmount, &req, ids,
                                       sizeof (ids) / sizeof (ids[0]), 0);
-      if (INTERNAL_SYSCALL_ERROR_P (n))
+      if (INTERNAL_SYSCALL_ERROR_P (n)
+          || (n > 0 && !visit (ids, n, closure)))
         return false;
-      for (long i = 0; i < n; ++i)
-        if (!visit (ids[i], closure))
-          return false;
       if (n < (long) (sizeof (ids) / sizeof (ids[0])))
         return true;
       req.param = ids[n - 1];   /* Continue after the last ID.  */
@@ -378,19 +378,21 @@ struct mounts_cursor
 };
 
 static bool
-mount_matches (uint64_t id, void *closure)
+mounts_match (const uint64_t *ids, size_t n, void *closure)
 {
   struct mounts_cursor *c = closure;
-  return c->next < c->idx->hdr->num_mounts
-         && c->idx->mounts[c->next++] == id;
+  if (n > c->idx->hdr->num_mounts - c->next
+      || memcmp (ids, c->idx->mounts + c->next, n * sizeof (*ids)) != 0)
+    return false;
+  c->next += n;
+  return true;
 }
 
 bool
 __fswc_mounts_match (const struct fswc_index *idx)
 {
   struct mounts_cursor c = { idx, 0 };
-  return __fswc_each_mount_beneath (idx->hdr->prefix_mnt_id, mount_matches,
-                                    &c)
+  return __fswc_mounts_beneath (idx->hdr->prefix_mnt_id, mounts_match, &c)
          && c.next == idx->hdr->num_mounts;
 }
 
@@ -562,26 +564,6 @@ call_index (struct fswc_call *call, const char *prefix, size_t len)
   return call->idx;
 }
 
-int
-__fswc_answer (struct fswc_call *call, const char *path, bool follow)
-{
-  size_t plen = __fswc_prefix_of (path);
-  if (plen == 0 || call_index (call, path, plen) == NULL)
-    return FSWC_KERNEL;
-
-  const char *pkg = path + plen + 1;
-  const char *slash = __strchrnul (pkg, '/');
-  /* The index has names of packages, not "." and "..".  */
-  if (slash == pkg || pkg[0] == '.')
-    return FSWC_KERNEL;
-  const char *rel = *slash == '/' ? slash + 1 : slash;
-  int t = __fswc_lookup (call->idx, pkg, slash - pkg, rel, strlen (rel));
-  /* stat follows a symlink; only the kernel knows where to.  */
-  if (t == DT_LNK && follow)
-    return FSWC_KERNEL;
-  return t;
-}
-
 /* NAME of an index entry, if it lies inside the string table.  */
 static const char *
 entry_name (const struct fswc_index *idx, uint32_t off, uint32_t len)
@@ -645,34 +627,10 @@ find_path (const struct fswc_index *idx, const char *rel, size_t len)
   return NULL;
 }
 
-/* d_type of package TOP in E's postings, or FSWC_ABSENT.  */
-static int
-posting_of (const struct fswc_index *idx, const struct fswc_path *e,
-            uint32_t top)
-{
-  if (e->posting > idx->hdr->num_postings
-      || e->count > idx->hdr->num_postings - e->posting)
-    return FSWC_KERNEL;
-  const uint32_t *p = idx->postings + e->posting;
-  size_t lo = 0, hi = e->count;
-  while (lo < hi)
-    {
-      size_t mid = lo + (hi - lo) / 2;
-      uint32_t t = FSWC_IDX_POSTING_TOP (p[mid]);
-      if (t == top)
-        return FSWC_IDX_POSTING_DTYPE (p[mid]);
-      if (t > top)
-        hi = mid;
-      else
-        lo = mid + 1;
-    }
-  return FSWC_ABSENT;
-}
-
-/* Is REL a plain relative path: no empty, "." or ".." components and no
-   leading or trailing slash?  */
+/* Is REL a plain relative path: no leading or trailing slash, and no
+   component that is empty, ".", "..", or too long for the kernel?  */
 static bool
-normalized (const char *rel, size_t len)
+plain (const char *rel, size_t len)
 {
   const char *end = rel + len;
   for (const char *c = rel; c <= end; )
@@ -681,7 +639,7 @@ normalized (const char *rel, size_t len)
       if (slash == NULL)
         slash = end;
       size_t n = slash - c;
-      if (n == 0 || (n == 1 && c[0] == '.')
+      if (n == 0 || n > NAME_MAX || (n == 1 && c[0] == '.')
           || (n == 2 && c[0] == '.' && c[1] == '.'))
         return false;
       c = slash + 1;
@@ -689,100 +647,103 @@ normalized (const char *rel, size_t len)
   return true;
 }
 
-void
-__fswc_query_prepare (struct fswc_query *q, const struct fswc_index *idx,
-                      const char *rel, size_t rel_len)
+/* What is at REL in each of the N packages from FIRST on?  ANSWERS[I] is
+   the answer for package FIRST + I: a d_type, FSWC_ABSENT or FSWC_KERNEL.
+   REL may be empty (the package itself).  */
+static void
+answer_packages (const struct fswc_index *idx, uint32_t first, uint32_t n,
+                 const char *rel, size_t rel_len, signed char *answers)
 {
-  q->fixed = 0;
-  q->exact = NULL;
-  q->num_ancestors = 0;
-  if (rel_len == 0)
+  bool ask = rel_len > 0 && !plain (rel, rel_len);
+  int found = rel_len == 0 ? DT_DIR : ask ? FSWC_KERNEL : FSWC_ABSENT;
+  for (uint32_t i = 0; i < n; ++i)
+    answers[i] = idx->top[first + i].sealed ? found : FSWC_KERNEL;
+  if (rel_len == 0 || ask)
+    return;
+
+  /* Take REL and the directories on the way to it, the shortest first:
+     what a package has at the longest of them decides.  At REL itself,
+     that is the answer.  A real directory on the way means that REL is
+     absent, and so does nothing at all; anything else (a symlink to
+     follow, a file to fail with ENOTDIR) is the kernel's business.  */
+  for (size_t len = 0; len < rel_len; )
     {
-      q->fixed = DT_DIR;        /* The package itself.  */
-      return;
-    }
-  if (!normalized (rel, rel_len))
-    {
-      q->fixed = FSWC_KERNEL;
-      return;
-    }
-  q->exact = find_path (idx, rel, rel_len);
-  /* Ancestors some package has, nearest first.  */
-  for (size_t n = rel_len; n > 0; )
-    {
-      while (n > 0 && rel[n - 1] != '/')
-        --n;
-      if (n == 0)
-        break;
-      --n;                      /* Drop the slash.  */
-      const struct fswc_path *a = find_path (idx, rel, n);
-      if (a == NULL)
-        continue;
-      if (q->num_ancestors == FSWC_QUERY_DEPTH)
+      const char *slash = memchr (rel + len + 1, '/', rel_len - len - 1);
+      len = slash != NULL ? slash - rel : rel_len;
+      const struct fswc_path *e = find_path (idx, rel, len);
+      if (e == NULL)
+        return;                 /* No package has it, or anything in it.  */
+      if (e->posting > idx->hdr->num_postings
+          || e->count > idx->hdr->num_postings - e->posting)
         {
-          q->fixed = FSWC_KERNEL;       /* Unusually deep; not worth it.  */
+          memset (answers, FSWC_KERNEL, n);
           return;
         }
-      q->ancestors[q->num_ancestors++] = a;
+      /* The first posting of package FIRST or a later one.  */
+      const uint32_t *p = idx->postings + e->posting;
+      size_t lo = 0, hi = e->count;
+      while (lo < hi)
+        {
+          size_t mid = lo + (hi - lo) / 2;
+          if (FSWC_IDX_POSTING_TOP (p[mid]) < first)
+            lo = mid + 1;
+          else
+            hi = mid;
+        }
+      for (; lo < e->count; ++lo)
+        {
+          uint32_t i = FSWC_IDX_POSTING_TOP (p[lo]) - first;
+          if (i >= n)
+            break;
+          int type = FSWC_IDX_POSTING_DTYPE (p[lo]);
+          if (len == rel_len)
+            answers[i] = type;
+          else if (type != DT_DIR)
+            answers[i] = FSWC_KERNEL;
+        }
     }
 }
 
 int
-__fswc_query_answer (const struct fswc_index *idx, const struct fswc_query *q,
-                     uint32_t top)
+__fswc_answer (struct fswc_call *call, const char *path, bool follow)
 {
-  if (top >= idx->hdr->num_top || !idx->top[top].sealed)
+  size_t plen = __fswc_prefix_of (path);
+  const struct fswc_index *idx
+    = plen > 0 ? call_index (call, path, plen) : NULL;
+  if (idx == NULL)
     return FSWC_KERNEL;
-  if (q->fixed != 0)
-    return q->fixed;
-  if (q->exact != NULL)
-    {
-      int t = posting_of (idx, q->exact, top);
-      if (t != FSWC_ABSENT)
-        return t;
-    }
-  /* Not in this package.  The nearest ancestor this package has decides:
-     a real directory means the path is absent; anything else (a symlink to
-     follow, a file to fail with ENOTDIR) is the kernel's business.  */
-  for (unsigned int i = 0; i < q->num_ancestors; ++i)
-    {
-      int t = posting_of (idx, q->ancestors[i], top);
-      if (t == DT_DIR)
-        return FSWC_ABSENT;
-      if (t != FSWC_ABSENT)
-        return FSWC_KERNEL;
-    }
-  return FSWC_ABSENT;
-}
 
-int
-__fswc_lookup (const struct fswc_index *idx, const char *pkg,
-               size_t pkg_len, const char *rel, size_t rel_len)
-{
-  long top = find_top (idx, pkg, pkg_len);
+  const char *pkg = path + plen + 1;
+  const char *slash = __strchrnul (pkg, '/');
+  if (!plain (pkg, slash - pkg))
+    return FSWC_KERNEL;
+  long top = find_top (idx, pkg, slash - pkg);
   if (top < 0)
     /* The validated snapshot lists every name in the prefix.  */
     return FSWC_ABSENT;
-  struct fswc_query q;
-  __fswc_query_prepare (&q, idx, rel, rel_len);
-  return __fswc_query_answer (idx, &q, top);
+  const char *rel = *slash == '/' ? slash + 1 : slash;
+  signed char answer;
+  answer_packages (idx, top, 1, rel, strlen (rel), &answer);
+  /* stat follows a symlink; only the kernel knows where to.  */
+  return answer == DT_LNK && follow ? FSWC_KERNEL : answer;
 }
 
 /* Search lists.  */
 
 struct walk
 {
-  struct fswc_call *call;
-  const struct fswc_index *idx;  /* For the element's prefix, or NULL.  */
   const char *rest;             /* Components after the "*", or "".  */
   size_t rest_len;
-  const char *file;             /* Appended to every candidate, or "".  */
+  const char *file;             /* Looked for in every directory, or "".  */
   size_t file_len;
+  const struct r_strlenpair *subdirs;   /* Where in a directory.  */
+  size_t num_subdirs;
   char *path;                   /* PATH[0..BASE) is the prefix and "/".  */
   size_t cap, base;
   bool (*visit) (const struct fswc_candidate *, void *);
   void *closure;
-  struct fswc_query query;      /* For <rest>/<file>, when IDX is set.  */
+  bool absent;                  /* Since the last visit, candidates have
+                                   been left out as absent.  */
 };
 
 /* Append S[0..LEN) to W->path at *POS.  */
@@ -812,39 +773,67 @@ entry_is_dir (struct walk *w, unsigned char type)
          && S_ISDIR (stx.stx_mode);
 }
 
-/* Visit the candidate in package NAME[0..LEN), which is entry TOP of the
-   index (when there is one) and has d_type TYPE.  When anything follows
-   the "*", only directories are packages: a plain file next to them is
-   skipped, as glob ("<prefix>/" "*" "/bin") would skip it, so it can
-   never decide the search's errno.  A candidate too long for the path
+/* Append "/", subdirectory V and the file, if there is one, to the
+   directory W->path[0..*POS).  */
+static bool
+put_file (struct walk *w, size_t *pos, size_t v)
+{
+  return w->file_len == 0
+         || (put (w, pos, "/", 1)
+             && put (w, pos, w->subdirs[v].str, w->subdirs[v].len)
+             && put (w, pos, w->file, w->file_len));
+}
+
+/* Returns 0 to go on, 1 if VISIT stopped.  */
+static int
+visit_candidate (struct walk *w, const struct fswc_candidate *c)
+{
+  w->absent = false;
+  return w->visit (c, w->closure) ? 0 : 1;
+}
+
+/* Visit the candidates in package NAME[0..LEN), which has d_type TYPE.
+   HINTS has the hint for each subdirectory, STRIDE apart.  When anything
+   follows the "*", only directories are packages: a plain file next to
+   them is skipped, as glob ("<prefix>/" "*" "/bin") would skip it, so it
+   can never decide the search's errno.  A candidate too long for the path
    buffer is still visited, as FSWC_TOOLONG, so that the search goes on
    past it as the plain walk would.  Returns 0 to go on, 1 if VISIT
    stopped.  */
 static int
-visit_package (struct walk *w, const char *name, size_t len, uint32_t top,
-               unsigned char type)
+visit_package (struct walk *w, const char *name, size_t len,
+               unsigned char type, const signed char *hints, size_t stride)
 {
-  struct fswc_candidate toolong = { .hint = FSWC_TOOLONG, .top = top };
-  size_t pos = w->base;
-  if (!put (w, &pos, name, len))
-    return w->visit (&toolong, w->closure) ? 0 : 1;
+  struct fswc_candidate c = { .hint = FSWC_TOOLONG };
+  size_t dir = w->base;
+  if (!put (w, &dir, name, len))
+    return visit_candidate (w, &c);
   if ((w->rest_len > 0 || w->file_len > 0) && !entry_is_dir (w, type))
     return 0;
-  size_t rel = pos + 1;         /* Where <rest>/<file> starts.  */
-  if ((w->rest_len > 0
-       && (!put (w, &pos, "/", 1) || !put (w, &pos, w->rest, w->rest_len)))
-      || (w->file_len > 0
-          && (!put (w, &pos, "/", 1)
-              || !put (w, &pos, w->file, w->file_len))))
-    return w->visit (&toolong, w->closure) ? 0 : 1;
-  struct fswc_candidate c =
+  if (w->rest_len > 0
+      && (!put (w, &dir, "/", 1) || !put (w, &dir, w->rest, w->rest_len)))
+    return visit_candidate (w, &c);
+  c.path = w->path;
+  c.dir_len = dir;
+  for (size_t v = 0; v < w->num_subdirs; ++v)
     {
-      .path = w->path, .len = pos, .idx = w->idx, .pkg = name,
-      .pkg_len = len, .top = top, .rel_off = rel,
-      .hint = w->idx == NULL ? FSWC_KERNEL
-                             : __fswc_query_answer (w->idx, &w->query, top),
-    };
-  return w->visit (&c, w->closure) ? 0 : 1;
+      c.hint = hints[v * stride];
+      if (c.hint == FSWC_ABSENT)
+        {
+          w->absent = true;
+          continue;
+        }
+      c.len = dir;
+      if (!put_file (w, &c.len, v))
+        {
+          c.hint = FSWC_TOOLONG;
+          c.len = dir;
+          w->path[dir] = '\0';
+        }
+      if (visit_candidate (w, &c) != 0)
+        return 1;
+    }
+  return 0;
 }
 
 static bool
@@ -1010,8 +999,9 @@ walk_dir (struct walk *w, struct dir_source *d, char *scratch, size_t cap)
       for (size_t i = 0; i < n; ++i)
         {
           const char *name = scratch + offs[i];
-          int r = visit_package (w, name, strlen (name), UINT32_MAX,
-                                 scratch[offs[i] - 1]);
+          static const signed char ask = FSWC_KERNEL;
+          int r = visit_package (w, name, strlen (name),
+                                 scratch[offs[i] - 1], &ask, 0);
           if (r != 0)
             return r;
         }
@@ -1022,6 +1012,48 @@ walk_dir (struct walk *w, struct dir_source *d, char *scratch, size_t cap)
     }
 }
 
+/* The same with IDX.  Validation has just proved the prefix unchanged, so
+   its names are the index's, already in byte order.  The index is asked
+   once for each file, about all packages.  Most have none of the files,
+   and cost no more than reading their ANSWERS (one for each file and
+   package).  */
+static int
+walk_index (struct walk *w, const struct fswc_index *idx,
+            signed char *answers)
+{
+  uint32_t n = idx->hdr->num_top;
+  for (size_t v = 0; v < w->num_subdirs; ++v)
+    {
+      /* "<rest>/<file>" is the same in every package.  */
+      size_t end = w->base;
+      put (w, &end, w->rest, w->rest_len);
+      put_file (w, &end, v);
+      size_t rel = w->base + (w->rest_len == 0 && w->file_len > 0);
+      answer_packages (idx, 0, n, w->path + rel, end - rel, answers + v * n);
+    }
+  for (uint32_t i = 0; i < n; ++i)
+    {
+      size_t v = 0;
+      while (v < w->num_subdirs && answers[v * n + i] == FSWC_ABSENT)
+        ++v;
+      if (v == w->num_subdirs)
+        {
+          w->absent = true;
+          continue;
+        }
+      const struct fswc_top *t = &idx->top[i];
+      const char *name = entry_name (idx, t->name_off, t->name_len);
+      if (name == NULL || t->name_len == 0 || name[0] == '.')
+        continue;
+      if (visit_package (w, name, t->name_len, t->d_type, answers + i, n)
+          != 0)
+        return 1;
+    }
+  /* The plain walk would have tried these after all others.  */
+  struct fswc_candidate last = { .hint = FSWC_ABSENT };
+  return w->absent ? visit_candidate (w, &last) : 0;
+}
+
 int
 __fswc_walk (struct fswc_call *call, const char *elem, size_t len,
              const char *file, char *path, size_t path_cap, char *scratch,
@@ -1029,9 +1061,11 @@ __fswc_walk (struct fswc_call *call, const char *elem, size_t len,
              bool (*visit) (const struct fswc_candidate *c, void *closure),
              void *closure)
 {
+  static const struct r_strlenpair itself = { "", 0 };
   struct walk w =
     {
-      .call = call, .file = file, .file_len = strlen (file),
+      .file = file, .file_len = strlen (file),
+      .subdirs = &itself, .num_subdirs = 1,
       .path = path, .cap = path_cap, .visit = visit, .closure = closure,
     };
 
@@ -1055,22 +1089,19 @@ __fswc_walk (struct fswc_call *call, const char *elem, size_t len,
   if (stars == 0)
     {
       /* A literal element; an empty one is the current directory.  */
+      struct fswc_candidate c = { .hint = FSWC_TOOLONG };
       size_t pos = 0;
-      if ((len == 0 ? !put (&w, &pos, ".", 1) : !put (&w, &pos, elem, len))
-          || (w.file_len > 0
-              && (!put (&w, &pos, "/", 1)
-                  || !put (&w, &pos, file, w.file_len))))
+      if (len == 0 ? put (&w, &pos, ".", 1) : put (&w, &pos, elem, len))
         {
-          struct fswc_candidate toolong = { .hint = FSWC_TOOLONG };
-          return visit (&toolong, closure) ? 0 : 1;
+          c.path = path;
+          c.dir_len = c.len = pos;
+          if (!put_file (&w, &c.len, 0))
+            path[pos] = '\0';
+          else
+            c.hint = path[0] == '/' && call->lister == NULL
+                     ? __fswc_answer (call, path, false) : FSWC_KERNEL;
         }
-      struct fswc_candidate c =
-        {
-          .path = path, .len = pos,
-          .hint = path[0] == '/' && call->lister == NULL
-                  ? __fswc_answer (call, path, false) : FSWC_KERNEL,
-        };
-      return visit (&c, closure) ? 0 : 1;
+      return visit_candidate (&w, &c);
     }
 
   /* "<prefix>/" "*" ["/" <rest>].  The prefix may be empty ("*" + "/bin",
@@ -1085,39 +1116,25 @@ __fswc_walk (struct fswc_call *call, const char *elem, size_t len,
     return 0;
   w.base = pos;
 
-  if (prefix_len > 0 && elem[0] == '/' && call->lister == NULL)
-    w.idx = call_index (call, elem, prefix_len);
-  if (w.idx != NULL)
+  size_t longest = w.base + NAME_MAX + 1 + w.rest_len + 1 + w.file_len;
+  if (call->subdirs != NULL && w.file_len > 0)
     {
-      /* The same question for every package: "<rest>/<file>".  Build it
-         where candidates will go, look it up once.  */
-      size_t rel = w.base;
-      if ((w.rest_len > 0 && !put (&w, &rel, w.rest, w.rest_len))
-          || (w.rest_len > 0 && w.file_len > 0 && !put (&w, &rel, "/", 1))
-          || (w.file_len > 0 && !put (&w, &rel, file, w.file_len)))
-        /* Too long even without a package name: every candidate is
-           FSWC_TOOLONG, which the plain walk below reports.  */
-        w.idx = NULL;
-      else
-        __fswc_query_prepare (&w.query, w.idx, path + w.base,
-                              rel - w.base);
+      w.subdirs = call->subdirs;
+      w.num_subdirs = call->num_subdirs;
+      size_t max = 0;
+      for (size_t v = 0; v < w.num_subdirs; ++v)
+        max = MAX (max, w.subdirs[v].len);
+      longest += max;
     }
-  if (w.idx != NULL)
-    {
 
-      /* Validation has just proved the prefix unchanged, so its names are
-         the index's, already in byte order.  */
-      for (uint32_t i = 0; i < w.idx->hdr->num_top; ++i)
-        {
-          const struct fswc_top *t = &w.idx->top[i];
-          const char *name = entry_name (w.idx, t->name_off, t->name_len);
-          if (name == NULL || t->name_len == 0 || name[0] == '.')
-            continue;
-          int r = visit_package (&w, name, t->name_len, i, t->d_type);
-          if (r != 0)
-            return r;
-        }
-      return 0;
+  /* Use the index if every candidate fits in PATH, and every answer in
+     SCRATCH.  */
+  if (prefix_len > 0 && elem[0] == '/' && call->lister == NULL
+      && longest < path_cap)
+    {
+      const struct fswc_index *idx = call_index (call, elem, prefix_len);
+      if (idx != NULL && idx->hdr->num_top <= scratch_cap / w.num_subdirs)
+        return walk_index (&w, idx, (signed char *) scratch);
     }
 
   /* The plain walk.  The prefix stays in PATH[0..PREFIX_LEN) while
