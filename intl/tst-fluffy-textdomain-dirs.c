@@ -21,11 +21,13 @@
    (/sw/<pkg>/share/locale), in byte order.  The test mounts a /sw of its
    own, in a mount namespace of its own, gives packages there catalogs it
    writes itself (so that it needs no msgfmt), and binds domains to a
-   directory of its own.  Each case runs in a new process: the list is
-   expanded once a process.  Last, allocation failures (as
-   posix/tst-glob-nomem): a lookup is run once to count its allocations,
-   and then once for each of them with that one failing.  */
+   directory of its own.  Each case runs in a new process: which packages
+   have a locale is found out once a process.  Last, allocation failures
+   (as posix/tst-glob-nomem): a lookup is run once to count its
+   allocations, and then once for each of them with that one failing; and
+   __libc_freeres, which must free all that lookups allocated.  */
 
+#include <array_length.h>
 #include <errno.h>
 #include <libintl.h>
 #include <locale.h>
@@ -65,8 +67,34 @@ fail_this_allocation (void)
     return false;
   unsigned int count = shared->allocation_count;
   shared->allocation_count = count + 1;
-  if (count == shared->failing_allocation) { }
   return count == shared->failing_allocation;
+}
+
+/* The blocks allocated while TRACKING and not freed since.  */
+static bool tracking;
+static void *blocks[10000];
+static size_t nblocks;
+
+static void *
+track (void *ptr)
+{
+  if (tracking && ptr != NULL)
+    {
+      TEST_VERIFY_EXIT (nblocks < array_length (blocks));
+      blocks[nblocks++] = ptr;
+    }
+  return ptr;
+}
+
+static void
+untrack (void *ptr)
+{
+  for (size_t i = 0; i < nblocks; ++i)
+    if (blocks[i] == ptr)
+      {
+	blocks[i] = blocks[--nblocks];
+	break;
+      }
 }
 
 void *
@@ -78,7 +106,7 @@ malloc (size_t size)
       return NULL;
     }
   extern __typeof (malloc) __libc_malloc;
-  return __libc_malloc (size);
+  return track (__libc_malloc (size));
 }
 
 void *
@@ -90,7 +118,7 @@ calloc (size_t a, size_t b)
       return NULL;
     }
   extern __typeof (calloc) __libc_calloc;
-  return __libc_calloc (a, b);
+  return track (__libc_calloc (a, b));
 }
 
 void *
@@ -102,7 +130,18 @@ realloc (void *ptr, size_t size)
       return NULL;
     }
   extern __typeof (realloc) __libc_realloc;
-  return __libc_realloc (ptr, size);
+  void *result = __libc_realloc (ptr, size);
+  if (result != NULL || size == 0)
+    untrack (ptr);
+  return track (result);
+}
+
+void
+free (void *ptr)
+{
+  untrack (ptr);
+  extern __typeof (free) __libc_free;
+  __libc_free (ptr);
 }
 
 /* Write a message catalog DOMAIN.mo for LOCALE under DIR (made if it
@@ -161,6 +200,20 @@ add_bound_temp_file (const char *name)
   free (path);
 }
 
+/* DIR in the bound directory, with a German catalog of DOMAIN.  */
+static void
+add_bound_catalog (const char *dir, const char *domain)
+{
+  static const char *const parts[] =
+    { "%s", "%s/de", "%s/de/LC_MESSAGES", "%s/de/LC_MESSAGES/%s.mo" };
+  for (size_t i = 0; i < array_length (parts); ++i)
+    {
+      char *name = xasprintf (parts[i], dir, domain);
+      add_bound_temp_file (name);
+      free (name);
+    }
+}
+
 /* Messages in German (the locale; LANGUAGE unset).  */
 static void
 german (void)
@@ -211,9 +264,7 @@ language (const char *language)
 }
 
 /* A catalog under a locale's name (pt_BR) is taken for that locale and
-   not for its language alone (pt), whose next language's is; each case
-   a process of its own (gettext keeps the translations it has found
-   until the locale changes).  */
+   not for its language alone (pt), whose next language's is.  */
 static void
 by_locale (void *closure)
 {
@@ -228,12 +279,83 @@ by_language (void *closure)
   TEST_COMPARE_STRING (dgettext ("tst-pkg", "hello"), "aa");
 }
 
+/* The languages of LANGUAGE again, in the same process: gettext keeps the
+   translations it has found until this counter changes.  */
+static void
+next_language (const char *language)
+{
+  extern int _nl_msg_cat_cntr;
+  TEST_COMPARE (setenv ("LANGUAGE", language, 1), 0);
+  ++_nl_msg_cat_cntr;
+}
+
+/* The forms of a locale's name, the most specific first, whatever package
+   each is in (the packages' byte order would be another); of the codeset,
+   as given, then normalized.  Then other languages in the same process,
+   and the first one again.  */
+static void
+forms (void *closure)
+{
+  language ("sr_RS.UTF-8@latin");
+  TEST_COMPARE_STRING (dgettext ("tst-forms", "all"), "sr_RS.UTF-8@latin");
+  TEST_COMPARE_STRING (dgettext ("tst-forms", "in 1-4"), "sr_RS.utf8@latin");
+  TEST_COMPARE_STRING (dgettext ("tst-forms", "in 1-3"), "sr_RS@latin");
+  TEST_COMPARE_STRING (dgettext ("tst-forms", "in 1-2"), "sr_RS");
+  TEST_COMPARE_STRING (dgettext ("tst-forms", "in 1"), "sr");
+  next_language ("sr_RS");
+  TEST_COMPARE_STRING (dgettext ("tst-forms", "all"), "sr_RS");
+  next_language ("sr@latin");
+  TEST_COMPARE_STRING (dgettext ("tst-forms", "all"), "sr");
+  next_language ("sr_RS.utf8@latin");
+  TEST_COMPARE_STRING (dgettext ("tst-forms", "all"), "sr_RS.utf8@latin");
+  next_language ("sr_RS.ISO-8859-5");
+  TEST_COMPARE_STRING (dgettext ("tst-forms", "all"), "sr_RS");
+  next_language ("fr:de");
+  TEST_COMPARE_STRING (dgettext ("tst-forms", "all"), "all");
+  TEST_COMPARE_STRING (dgettext ("tst-pkg", "hello"), "aa");
+  next_language ("sr_RS.UTF-8@latin");
+  TEST_COMPARE_STRING (dgettext ("tst-forms", "all"), "sr_RS.UTF-8@latin");
+  TEST_COMPARE_STRING (dgettext ("tst-forms", "in 1"), "sr");
+}
+
+/* Directories to bind a domain each to whose names have the characters of
+   a search list in them.  */
+static const char *const names[] = { "a:b", "*", "*/x" };
+
+/* The catalogs in those are found.  And a bound directory is looked at for
+   each domain: it may get a catalog after another one was looked for there
+   in vain.  */
+static void
+bound_names (void *closure)
+{
+  german ();
+  for (size_t i = 0; i < array_length (names); ++i)
+    {
+      char *domain = xasprintf ("tst-name%zu", i);
+      char *dir = xasprintf ("%s/%s", bound, names[i]);
+      TEST_VERIFY_EXIT (bindtextdomain (domain, dir) != NULL);
+      TEST_COMPARE_STRING (dgettext (domain, "hello"), names[i]);
+      free (dir);
+      free (domain);
+    }
+
+  char *later = xasprintf ("%s/later", bound);
+  TEST_VERIFY_EXIT (bindtextdomain ("tst-none", later) != NULL);
+  TEST_COMPARE_STRING (dgettext ("tst-none", "hello"), "hello");
+  write_mo (later, "de", "tst-later", "hello", "later", NULL, NULL);
+  TEST_VERIFY_EXIT (bindtextdomain ("tst-later", later) != NULL);
+  TEST_COMPARE_STRING (dgettext ("tst-later", "hello"), "later");
+  free (later);
+}
+
 /* A lookup in a language named by an alias (locale.alias, which
    expanding allocates) of a domain bound to a directory that lacks it,
    the default search list expanded on the way, with the allocation
    SHARED->FAILING_ALLOCATION failing: the translation, the next
    package's if loading the first one's failed, or, if the failure kept
-   both from being found, the message itself.  */
+   both from being found, the message itself.  Then, with memory again,
+   another domain's: a package is not taken to lack what could not be
+   looked for.  */
 static void
 nomem (void *closure)
 {
@@ -248,6 +370,25 @@ nomem (void *closure)
   else if (strcmp (got, "aa") != 0 && strcmp (got, "zz") != 0
 	   && strcmp (got, "hello") != 0)
     FAIL ("allocation %u failing: \"%s\"", shared->failing_allocation, got);
+  next_language ("de");
+  TEST_COMPARE_STRING (dgettext ("tst-own", "hello"), "bb");
+}
+
+/* What lookups keep for the next ones, the catalogs and the packages'
+   directories, __libc_freeres frees.  */
+static void
+freed (void *closure)
+{
+  tracking = true;
+  german ();
+  TEST_VERIFY_EXIT (bindtextdomain ("tst-own", bound) != NULL);
+  TEST_COMPARE_STRING (dgettext ("tst-own", "hello"), "own");
+  TEST_COMPARE_STRING (dgettext ("tst-pkg", "hello"), "aa");
+  TEST_VERIFY (nblocks > 0);
+  extern void __libc_freeres (void);
+  __libc_freeres ();
+  tracking = false;
+  TEST_COMPARE (nblocks, 0);
 }
 
 /* No package has catalogs (an empty /sw): a bound directory's are still
@@ -281,6 +422,17 @@ do_test (void)
   add_bound_temp_file ("de");
   add_bound_temp_file ("de/LC_MESSAGES");
   add_bound_temp_file ("de/LC_MESSAGES/tst-own.mo");
+  /* Those with catalogs of their own, and the one that gets its later.  */
+  for (size_t i = 0; i < array_length (names); ++i)
+    {
+      char *dir = xasprintf ("%s/%s", bound, names[i]);
+      char *domain = xasprintf ("tst-name%zu", i);
+      write_mo (dir, "de", domain, "hello", names[i], NULL, NULL);
+      add_bound_catalog (names[i], domain);
+      free (domain);
+      free (dir);
+    }
+  add_bound_catalog ("later", "tst-later");
 
   /* Packages: two with tst-pkg in German, the first without one of its
      messages; one with it in Brazilian Portuguese; one with tst-own too,
@@ -293,6 +445,26 @@ do_test (void)
 	    NULL, NULL);
   write_mo ("/sw/bb-de/share/locale", "de", "tst-own", "hello", "bb",
 	    NULL, NULL);
+  /* The forms of one locale's name, each in a package of its own.  */
+  static const struct
+  {
+    const char *package, *locale, *msgid;
+  } forms_there[] =
+    {
+      { "/sw/f1", "sr", "in 1" },
+      { "/sw/f2", "sr_RS", "in 1-2" },
+      { "/sw/f3", "sr_RS@latin", "in 1-3" },
+      { "/sw/f4", "sr_RS.utf8@latin", "in 1-4" },
+      { "/sw/f5", "sr_RS.UTF-8@latin", "in 1-5" },
+    };
+  for (size_t i = 0; i < array_length (forms_there); ++i)
+    {
+      char *dir = xasprintf ("%s/share/locale", forms_there[i].package);
+      write_mo (dir, forms_there[i].locale, "tst-forms",
+		"all", forms_there[i].locale,
+		forms_there[i].msgid, forms_there[i].locale);
+      free (dir);
+    }
   /* A package with an empty share/locale, and one whose share/locale is
      a file: neither has catalogs.  */
   xmkdirp ("/sw/ee-empty/share/locale", 0755);
@@ -313,7 +485,10 @@ do_test (void)
   support_isolate_in_subprocess (unbound, NULL);
   support_isolate_in_subprocess (by_locale, NULL);
   support_isolate_in_subprocess (by_language, NULL);
+  support_isolate_in_subprocess (forms, NULL);
+  support_isolate_in_subprocess (bound_names, NULL);
   support_isolate_in_subprocess (no_packages, NULL);
+  support_isolate_in_subprocess (freed, NULL);
   shared = support_shared_allocate (sizeof (*shared));
   shared->failing_allocation = ~0U;
   support_isolate_in_subprocess (nomem, NULL);

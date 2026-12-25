@@ -110,7 +110,10 @@ __newlocale_1 (int category_mask, const char *locale, locale_t base,
 			     locale_path_ptr, &locale_path_len) != 0)
 	return NULL;
 
-      /* The default directories follow, once the lock is taken.  */
+      if (__argz_add_sep (locale_path_ptr, &locale_path_len,
+			  _nl_default_locale_path, ':') != 0)
+	return NULL;
+
       assert (*locale_path_ptr != NULL);
     }
 
@@ -160,16 +163,6 @@ __newlocale_1 (int category_mask, const char *locale, locale_t base,
 
   /* Protect global data.  */
   __libc_rwlock_wrlock (__libc_setlocale_lock);
-
-  /* After LOCPATH's directories, the default ones, which are expanded
-     with the lock held.  */
-  if (*locale_path_ptr != NULL
-      && _nl_default_locale_path_append (locale_path_ptr,
-					 &locale_path_len) != 0)
-    {
-      __libc_rwlock_unlock (__libc_setlocale_lock);
-      return NULL;
-    }
 
   /* Now process all categories we are interested in.  */
   names_len = 0;

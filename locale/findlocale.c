@@ -15,13 +15,10 @@
    License along with the GNU C Library; if not, see
    <https://www.gnu.org/licenses/>.  */
 
-#include <argz.h>
 #include <assert.h>
 #include <errno.h>
-#include <glob.h>
 #include <locale.h>
 #include <paths.h>
-#include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -62,70 +59,8 @@ struct loaded_l10nfile *_nl_locale_file_list[__LC_LAST];
 /* The default search list (GLOB.md 3.2).  Fluffy has no one directory
    of compiled locales but every package's, /sw/<pkg>/lib/locale: glibc
    keeps C.UTF-8 in its own, and each language's locales are a package
-   of their own.  So the list is _PATH_LOCALE_DIRS, expanded as every
-   search list is: in byte order, directories only.  The packages under
-   /sw do not change under a running process, so it is expanded once, the
-   first time a locale is looked for in files, and kept: an argz vector
-   of DEFAULT_LOCALE_PATH_LEN bytes, empty if no package has any.  Read
-   and written with __libc_setlocale_lock held for writing.  */
-static char *default_locale_path;
-static size_t default_locale_path_len;
-
-/* Expand the default search list if that is not done yet.  Returns false
-   (errno ENOMEM) if memory ran out; the next call tries again.  */
-static bool
-default_locale_path_expand (void)
-{
-  if (default_locale_path != NULL)
-    return true;
-
-  int saved_errno = errno;
-  glob64_t gl;
-  int r = __glob64_notilde (_PATH_LOCALE_DIRS, GLOB_PATHS | GLOB_ONLYDIR,
-			    NULL, &gl);
-  if (r == GLOB_NOSPACE)
-    {
-      __set_errno (ENOMEM);
-      return false;
-    }
-  size_t len = 0;
-  if (r == 0)
-    for (size_t i = 0; i < gl.gl_pathc; ++i)
-      len += strlen (gl.gl_pathv[i]) + 1;
-  /* One byte more, so that an empty vector is not NULL either.  */
-  char *argz = malloc (len + 1);
-  if (argz != NULL && r == 0)
-    {
-      char *cp = argz;
-      for (size_t i = 0; i < gl.gl_pathc; ++i)
-	cp = __stpcpy (cp, gl.gl_pathv[i]) + 1;
-    }
-  if (r == 0)
-    __globfree64 (&gl);
-  if (argz == NULL)
-    return false;
-  default_locale_path = argz;
-  default_locale_path_len = len;
-  __set_errno (saved_errno);
-  return true;
-}
-
-int
-_nl_default_locale_path_append (char **argz, size_t *argz_len)
-{
-  if (!default_locale_path_expand ())
-    return ENOMEM;
-  return __argz_append (argz, argz_len, default_locale_path,
-			default_locale_path_len);
-}
-
-void
-_nl_default_locale_path_freeres (void)
-{
-  free (default_locale_path);
-  default_locale_path = NULL;
-  default_locale_path_len = 0;
-}
+   of their own.  _nl_make_l10nflist expands it.  */
+const char _nl_default_locale_path[] attribute_hidden = _PATH_LOCALE_DIRS;
 
 /* Checks if the name is actually present, that is, not NULL and not
    empty.  */
@@ -234,16 +169,8 @@ _nl_find_locale (const char *locale_path, size_t locale_path_len,
 	}
 
       /* Nothing in the archive.  Set the default path to search below.  */
-      if (!default_locale_path_expand ())
-	return NULL;
-      if (default_locale_path_len == 0)
-	{
-	  /* No package has compiled locales.  */
-	  __set_errno (ENOENT);
-	  return NULL;
-	}
-      locale_path = default_locale_path;
-      locale_path_len = default_locale_path_len;
+      locale_path = _nl_default_locale_path;
+      locale_path_len = sizeof _nl_default_locale_path;
     }
   else
     /* We really have to load some data.  First see whether the name is

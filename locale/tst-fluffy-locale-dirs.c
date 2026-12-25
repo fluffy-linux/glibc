@@ -21,9 +21,9 @@
    and with LOCPATH set, in its directories and then those; locale -a
    lists the locales of them all.  The test mounts a /sw of its own, in a
    mount namespace of its own, and gives packages there the build's
-   de_DE.UTF-8 and en_US.UTF-8, and two more packages one name for both.
-   Each case runs in a new process: the list is expanded once a
-   process.  */
+   de_DE.UTF-8 and en_US.UTF-8, and two more packages names for both.
+   Each case runs in a new process: which packages have a locale is found
+   out once a process.  */
 
 #include <errno.h>
 #include <langinfo.h>
@@ -89,7 +89,34 @@ locpath_first (void *closure)
   check_newlocale ("xx_XX.UTF-8", "Sonntag");
 }
 
-/* newlocale is first to expand the list, with LOCPATH set.  */
+/* The name with the codeset as it was given before the one with it
+   normalized, whatever package each is in; then other names in the same
+   process, and the first one again.  */
+static void
+forms (void *closure)
+{
+  TEST_COMPARE_STRING (sunday ("yy_YY.UTF-8"), "Sunday");
+  TEST_COMPARE_STRING (sunday ("yy_YY.utf8"), "Sonntag");
+  TEST_COMPARE_STRING (sunday ("yy_YY.utf-8"), "Sonntag");
+  TEST_VERIFY (sunday ("yy_YY") == NULL);
+  check_newlocale ("yy_YY.UTF-8", "Sunday");
+  check_newlocale ("yy_YY.utf8", "Sonntag");
+}
+
+/* A locale's name is no pattern: with the end of a search list in it, and
+   the directory of LOCPATH, which has a de_DE.UTF-8 (GLOB.md 3.2: glob's
+   {LIST}/NAME), it is still a name, that no package has.  */
+static void
+no_pattern (void *closure)
+{
+  char *name = xasprintf ("/x:%s}/de_DE.UTF-8", locpath);
+  errno = 0;
+  TEST_VERIFY (sunday (name) == NULL);
+  TEST_COMPARE (errno, ENOENT);
+  free (name);
+}
+
+/* newlocale is first to look, with LOCPATH set.  */
 static void
 newlocale_first (void *closure)
 {
@@ -162,6 +189,8 @@ do_test (void)
   link_locale ("de_DE.UTF-8", "/sw/mm-one/lib/locale/xx_XX.UTF-8");
   xmkdirp ("/sw/nn-two/lib/locale", 0755);
   link_locale ("en_US.UTF-8", "/sw/nn-two/lib/locale/xx_XX.UTF-8");
+  link_locale ("de_DE.UTF-8", "/sw/mm-one/lib/locale/yy_YY.utf8");
+  link_locale ("en_US.UTF-8", "/sw/nn-two/lib/locale/yy_YY.UTF-8");
   /* A package with an empty locale directory, and one whose lib/locale
      is a file: neither has locales.  */
   xmkdirp ("/sw/ee-empty/lib/locale", 0755);
@@ -174,6 +203,8 @@ do_test (void)
 
   support_isolate_in_subprocess (default_list, NULL);
   support_isolate_in_subprocess (locpath_first, NULL);
+  support_isolate_in_subprocess (forms, NULL);
+  support_isolate_in_subprocess (no_pattern, NULL);
   support_isolate_in_subprocess (newlocale_first, NULL);
   support_isolate_in_subprocess (no_packages, NULL);
 
@@ -181,14 +212,14 @@ do_test (void)
      package that has it.  */
   char *out = run_locale ("-a");
   TEST_COMPARE_STRING (out, "C\nPOSIX\nde_DE.UTF-8\nen_US.UTF-8\n"
-		       "xx_XX.UTF-8\n");
+		       "xx_XX.UTF-8\nyy_YY.UTF-8\nyy_YY.utf8\n");
   free (out);
   out = run_locale ("-av");
   TEST_VERIFY (strstr (out, "directory: /sw/aa-en/lib/locale/en_US.UTF-8\n")
 	       != NULL);
   TEST_VERIFY (strstr (out, "directory: /sw/mm-one/lib/locale/xx_XX.UTF-8\n")
 	       != NULL);
-  TEST_VERIFY (strstr (out, "nn-two") == NULL);
+  TEST_VERIFY (strstr (out, "/sw/nn-two/lib/locale/xx_XX.UTF-8") == NULL);
   free (out);
 
   free (locpath);

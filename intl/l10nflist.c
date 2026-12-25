@@ -33,6 +33,13 @@
 #include <ctype.h>
 #include <sys/types.h>
 #include <stdlib.h>
+#if IS_IN (libc)
+# include <fswc-index.h>
+# include <libc-lock.h>
+# include <limits.h>
+# include <stdbool.h>
+# include <unistd.h>
+#endif
 
 #include "loadinfo.h"
 
@@ -59,6 +66,10 @@
 static char *stpcpy (char *dest, const char *src);
 # endif
 #endif
+
+/* (locale/programs/locarchive.c includes this file for
+   _nl_normalize_codeset alone.)  */
+#if IS_IN (libc)
 
 /* Define function which are usually not available.  */
 
@@ -131,61 +142,111 @@ argz_next__ (char *argz, size_t argz_len, const char *entry)
 # define __argz_next(argz, len, entry) argz_next__ (argz, len, entry)
 #endif	/* !_LIBC && !HAVE_ARGZ_NEXT */
 
-/* Return number of bits set in X.  */
-#ifndef ARCH_POP
-static inline int
-pop (int x)
-{
-  /* We assume that no more than 16 bits are used.  */
-  x = ((x & ~0x5555) >> 1) + (x & 0x5555);
-  x = ((x & ~0x3333) >> 2) + (x & 0x3333);
-  x = ((x >> 4) + x) & 0x0f0f;
-  x = ((x >> 8) + x) & 0xff;
 
-  return x;
+/* Fluffy looks for locales and message catalogs in every package, by search
+   lists with a wildcard (GLOB.md 3.2: /sw/<pkg>/lib/locale).  With every
+   language installed that is hundreds of directories, nearly all without
+   the locale asked for.  So which packages have a directory of a locale's
+   name is found out once a process (setlocale (LC_ALL, "") asks for one name
+   in a dozen categories, a program for one in all its domains): NAME is an
+   element of a list and a form of the locale's name,
+   /sw/<star>/lib/locale/de_DE, and DIRS the directories it stands for, in
+   order, an argz vector of DIRS_LEN bytes.  What is mounted under /sw does
+   not change under a running process.  */
+struct locale_dirs
+{
+  struct locale_dirs *next;
+  char *dirs;
+  size_t dirs_len;
+  char name[];
+};
+static struct locale_dirs *known_locale_dirs;
+__libc_lock_define_initialized (static, known_locale_dirs_lock)
+
+static bool
+add_dir (const struct fswc_candidate *c, void *closure)
+{
+  struct locale_dirs *d = closure;
+  if (c->hint == FSWC_ABSENT || c->hint == FSWC_TOOLONG
+      || (c->hint == FSWC_KERNEL && __access (c->path, F_OK) != 0))
+    return true;
+  return __argz_add (&d->dirs, &d->dirs_len, c->path) == 0;
 }
-#endif
 
-
-struct loaded_l10nfile *
-_nl_make_l10nflist (struct loaded_l10nfile **l10nfile_list,
-		    const char *dirlist, size_t dirlist_len,
-		    int mask, const char *language, const char *territory,
-		    const char *codeset, const char *normalized_codeset,
-		    const char *modifier,
-		    const char *filename, int do_allocate)
+/* The directories of NAME, whose first DIR_LEN bytes are the element, or
+   NULL if memory ran out.  */
+static const struct locale_dirs *
+find_locale_dirs (struct fswc_call *call, const char *name, size_t dir_len)
 {
-  char *abs_filename;
-  struct loaded_l10nfile *last = NULL;
-  struct loaded_l10nfile *retval;
-  char *cp;
-  size_t entries;
-  int cnt;
+  struct locale_dirs *d;
 
-  /* Allocate room for the full file name.  */
-  abs_filename = (char *) malloc (dirlist_len
-				  + strlen (language)
-				  + ((mask & XPG_TERRITORY) != 0
-				     ? strlen (territory) + 1 : 0)
-				  + ((mask & XPG_CODESET) != 0
-				     ? strlen (codeset) + 1 : 0)
-				  + ((mask & XPG_NORM_CODESET) != 0
-				     ? strlen (normalized_codeset) + 1 : 0)
-				  + ((mask & XPG_MODIFIER) != 0
-				     ? strlen (modifier) + 1 : 0)
-				  + 1 + strlen (filename) + 1);
+  __libc_lock_lock (known_locale_dirs_lock);
+  for (d = known_locale_dirs; d != NULL; d = d->next)
+    if (strcmp (d->name, name) == 0)
+      break;
+  if (d == NULL)
+    {
+      enum { SCRATCH_CAP = 64 * 1024 };
+      size_t name_size = strlen (name) + 1;
+      char *scratch = malloc (SCRATCH_CAP + PATH_MAX);
+      d = calloc (1, sizeof (*d) + name_size);
+      if (d != NULL)
+	memcpy (d->name, name, name_size);
+      if (d != NULL && scratch != NULL
+	  && __fswc_walk (call, name, dir_len, name + dir_len + 1,
+			  scratch + SCRATCH_CAP, PATH_MAX, scratch, SCRATCH_CAP,
+			  add_dir, d) == 0)
+	{
+	  d->next = known_locale_dirs;
+	  known_locale_dirs = d;
+	}
+      else if (d != NULL)
+	{
+	  free (d->dirs);
+	  free (d);
+	  d = NULL;
+	}
+      free (scratch);
+    }
+  __libc_lock_unlock (known_locale_dirs_lock);
+  return d;
+}
 
-  if (abs_filename == NULL)
-    return NULL;
+void
+_nl_l10nflist_freeres (void)
+{
+  while (known_locale_dirs != NULL)
+    {
+      struct locale_dirs *d = known_locale_dirs;
+      known_locale_dirs = d->next;
+      free (d->dirs);
+      free (d);
+    }
+}
 
-  retval = NULL;
-  last = NULL;
+/* Append DIR/FILENAME to the argz vector *FILES of *FILES_LEN bytes if
+   there is such a file.  Returns false if memory ran out.  */
+static bool
+add_file (char **files, size_t *files_len, const char *dir,
+	  const char *filename)
+{
+  size_t size = strlen (dir) + 1 + strlen (filename) + 1;
+  char *longer = realloc (*files, *files_len + size);
+  if (longer == NULL)
+    return false;
+  *files = longer;
+  stpcpy (stpcpy (stpcpy (longer + *files_len, dir), "/"), filename);
+  if (__access (longer + *files_len, F_OK) == 0)
+    *files_len += size;
+  return true;
+}
 
-  /* Construct file name.  */
-  memcpy (abs_filename, dirlist, dirlist_len);
-  __argz_stringify (abs_filename, dirlist_len, ':');
-  cp = abs_filename + (dirlist_len - 1);
-  *cp++ = '/';
+/* Write the locale's name, of the parts in MASK, to CP.  Returns its end.  */
+static char *
+add_name (char *cp, int mask, const char *language, const char *territory,
+	  const char *codeset, const char *normalized_codeset,
+	  const char *modifier)
+{
   cp = stpcpy (cp, language);
 
   if ((mask & XPG_TERRITORY) != 0)
@@ -208,8 +269,61 @@ _nl_make_l10nflist (struct loaded_l10nfile **l10nfile_list,
       *cp++ = '@';
       cp = stpcpy (cp, modifier);
     }
+  return cp;
+}
 
-  *cp++ = '/';
+/* The entry of a file is found by the file's name (no DIRLIST: DIRLIST_LEN
+   is 0).  That of a search list, by the list, the locale's name as it was
+   asked for (so that the next lookup, which has not taken it apart yet,
+   finds it) and FILENAME, and it only refers to the entries of the files
+   there are.  */
+struct loaded_l10nfile *
+_nl_make_l10nflist (struct loaded_l10nfile **l10nfile_list,
+		    const char *dirlist, size_t dirlist_len,
+		    int mask, const char *language, const char *territory,
+		    const char *codeset, const char *normalized_codeset,
+		    const char *modifier,
+		    const char *filename, int do_allocate)
+{
+  char *abs_filename;
+  struct loaded_l10nfile *last = NULL;
+  struct loaded_l10nfile *retval;
+  char *cp;
+  size_t entries;
+  int cnt;
+
+  /* Allocate room for the full file name.  */
+  size_t size = (dirlist_len
+		 + strlen (language)
+		 + ((mask & XPG_TERRITORY) != 0
+		    ? strlen (territory) + 1 : 0)
+		 + ((mask & XPG_CODESET) != 0
+		    ? strlen (codeset) + 1 : 0)
+		 + ((mask & XPG_NORM_CODESET) != 0
+		    ? strlen (normalized_codeset) + 1 : 0)
+		 + ((mask & XPG_MODIFIER) != 0
+		    ? strlen (modifier) + 1 : 0)
+		 + 1 + strlen (filename) + 1);
+  abs_filename = (char *) malloc (size);
+
+  if (abs_filename == NULL)
+    return NULL;
+
+  retval = NULL;
+  last = NULL;
+
+  /* Construct file name.  */
+  cp = abs_filename;
+  if (dirlist_len != 0)
+    {
+      memcpy (cp, dirlist, dirlist_len);
+      __argz_stringify (cp, dirlist_len, ':');
+      cp += dirlist_len;
+      cp[-1] = '/';
+      cp = add_name (cp, mask & ~XPG_NORM_CODESET, language, territory,
+		     codeset, normalized_codeset, modifier);
+      *cp++ = '/';
+    }
   stpcpy (cp, filename);
 
   /* Look in list of already loaded domains whether it is already
@@ -238,23 +352,61 @@ _nl_make_l10nflist (struct loaded_l10nfile **l10nfile_list,
       return retval;
     }
 
-  retval = (struct loaded_l10nfile *)
-    malloc (sizeof (*retval) + (__argz_count (dirlist, dirlist_len)
-				* (1 << pop (mask))
-				* sizeof (struct loaded_l10nfile *)));
+  /* The files of the search list, an argz vector: of each form of the
+     locale's name, the most specific one first, those in each directory of
+     the list in turn.  */
+  char *files = NULL;
+  size_t files_len = 0;
+  struct fswc_call call = { 0 };
+  char *name = malloc (size);
+  bool ok = name != NULL;
+  for (cnt = mask; cnt >= 0; --cnt)
+    if ((cnt & ~mask) == 0
+	/* No directory's name has the codeset twice.  */
+	&& ((cnt & XPG_CODESET) == 0 || (cnt & XPG_NORM_CODESET) == 0))
+      {
+	/* Iterate over all elements of the DIRLIST.  */
+	char *dir = NULL;
+
+	while (ok && (dir = __argz_next ((char *) dirlist, dirlist_len, dir))
+		     != NULL)
+	  {
+	    size_t dir_len = strlen (dir);
+	    cp = __mempcpy (name, dir, dir_len);
+	    *cp++ = '/';
+	    add_name (cp, cnt, language, territory, codeset,
+		      normalized_codeset, modifier);
+	    /* A directory the program or LOCPATH names stands for itself, and
+	       is looked at each time: it may get its files later.  */
+	    struct locale_dirs itself = { .dirs = name,
+					  .dirs_len = strlen (name) + 1 };
+	    const struct locale_dirs *d = &itself;
+	    if (strstr (dir, "/*/") != NULL)
+	      d = find_locale_dirs (&call, name, dir_len);
+	    ok = d != NULL;
+	    char *found = NULL;
+	    while (ok && (found = __argz_next (d->dirs, d->dirs_len, found))
+			 != NULL)
+	      ok = add_file (&files, &files_len, found, filename);
+	  }
+      }
+  free (name);
+
+  retval = NULL;
+  if (ok)
+    retval = (struct loaded_l10nfile *)
+      malloc (sizeof (*retval) + (__argz_count (files, files_len)
+				  * sizeof (struct loaded_l10nfile *)));
   if (retval == NULL)
     {
+      free (files);
       free (abs_filename);
       return NULL;
     }
 
   retval->filename = abs_filename;
-  /* If more than one directory is in the list this is a pseudo-entry
-     which just references others.  We do not try to load data for it,
-     ever.  */
-  retval->decided = (__argz_count (dirlist, dirlist_len) != 1
-		     || ((mask & XPG_CODESET) != 0
-			 && (mask & XPG_NORM_CODESET) != 0));
+  /* We do not try to load data for a search list's entry, ever.  */
+  retval->decided = dirlist_len != 0;
   retval->data = NULL;
 
   if (last == NULL)
@@ -269,27 +421,17 @@ _nl_make_l10nflist (struct loaded_l10nfile **l10nfile_list,
     }
 
   entries = 0;
-  /* If the DIRLIST is a real list the RETVAL entry corresponds not to
-     a real file.  So we have to use the DIRLIST separation mechanism
-     of the inner loop.  */
-  cnt = __argz_count (dirlist, dirlist_len) == 1 ? mask - 1 : mask;
-  for (; cnt >= 0; --cnt)
-    if ((cnt & ~mask) == 0)
-      {
-	/* Iterate over all elements of the DIRLIST.  */
-	char *dir = NULL;
-
-	while ((dir = __argz_next ((char *) dirlist, dirlist_len, dir))
-	       != NULL)
-	  retval->successor[entries++]
-	    = _nl_make_l10nflist (l10nfile_list, dir, strlen (dir) + 1, cnt,
-				  language, territory, codeset,
-				  normalized_codeset, modifier, filename, 1);
-      }
+  char *file = NULL;
+  while ((file = __argz_next (files, files_len, file)) != NULL)
+    retval->successor[entries++]
+      = _nl_make_l10nflist (l10nfile_list, NULL, 0, 0, "", NULL, NULL, NULL,
+			    NULL, file, 1);
+  free (files);
   retval->successor[entries] = NULL;
 
   return retval;
 }
+#endif
 
 /* Normalize codeset name.  There is no standard for the codeset
    names.  Normalization allows the user to use any of the common

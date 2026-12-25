@@ -345,23 +345,15 @@ _nl_lookup_word (locale_t l, int category, int item)
   return l->__locales[category]->values[_NL_ITEM_INDEX (item)].word;
 }
 
-/* Append the directories of the default search list, _PATH_LOCALE_DIRS,
-   to the argz vector *ARGZ of *ARGZ_LEN bytes (LOCPATH's directories).
-   Returns 0, or ENOMEM if memory ran out.  Called with
-   __libc_setlocale_lock held for writing.  */
-extern int _nl_default_locale_path_append (char **argz, size_t *argz_len)
-     attribute_hidden;
-
-/* Free the expanded default search list.  */
-extern void _nl_default_locale_path_freeres (void) attribute_hidden;
+/* Default search path if no LOCPATH environment variable.  */
+extern const char _nl_default_locale_path[] attribute_hidden;
 
 /* Load the locale data for CATEGORY from the file specified by *NAME.
    If *NAME is "", use environment variables as specified by POSIX, and
    fill in *NAME with the actual name used.  If LOCALE_PATH is not null,
    those directories are searched for the locale files.  If it's null,
-   the locale archive is checked first and then the directories of the
-   default search list, _PATH_LOCALE_DIRS, are searched for locale files.
-   Called with __libc_setlocale_lock held for writing.  */
+   the locale archive is checked first and then _nl_default_locale_path
+   is searched for locale files.  */
 extern struct __locale_data *_nl_find_locale (const char *locale_path,
 					      size_t locale_path_len,
 					      int category, const char **name)

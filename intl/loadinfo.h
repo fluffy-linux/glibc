@@ -97,6 +97,11 @@ _nl_make_l10nflist (struct loaded_l10nfile **l10nfile_list,
 		    const char *modifier,
 		    const char *filename, int do_allocate);
 
+#ifdef _LIBC
+/* Free what _nl_make_l10nflist remembers.  */
+extern void _nl_l10nflist_freeres (void) attribute_hidden;
+#endif
+
 /* Lookup the real locale name for a locale alias NAME, or NULL if
    NAME is not a locale alias (but possibly a real locale name).
    The return value is statically allocated and must not be freed.  */
