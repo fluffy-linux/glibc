@@ -668,6 +668,12 @@ glob_probes (void)
       { "/lp/*/*", 0 },
       { "/*/bin/**", GLOB_GLOBSTAR },
       { "/NOPE", 0 },
+      /* No package is named "." or "..", yet both exist.  */
+      { "/.", 0 },
+      { "/..", 0 },
+      { "/./a/bin/tool", 0 },
+      { "/../sw/a/bin/tool", 0 },
+      { "/a/../B/bin/tool", 0 },
     };
   for (size_t p = 0; p < array_length (patterns); ++p)
     for (size_t f = 0; f < array_length (flag_sets); ++f)
@@ -1426,13 +1432,15 @@ worker (const char *state)
       xasprintf ("%s/*", tree),
       xasprintf ("%s/*/bin", locked),
       xasprintf ("%s/*/bin", tlink),
+      /* "." and ".." where a package's name would be.  */
+      xasprintf ("%s/./a/bin:%s/../sw/B/bin", tree, tree),
       /* Directly under the root.  */
       xstrdup ("/*/fswc-oracle-no-such-dir"),
     };
   const char *const *names[] =
     { tree_names, tree_names, tree_names, tree_names, wide_names,
       deep_names, jumble_names, tree_names, top_names, locked_names,
-      tree_names, wide_names };
+      tree_names, tree_names, wide_names };
   memset (toolong_name, 'q', NAME_MAX + 1);
   for (int pass = 0; pass < 2; ++pass)
     {

@@ -571,7 +571,8 @@ __fswc_answer (struct fswc_call *call, const char *path, bool follow)
 
   const char *pkg = path + plen + 1;
   const char *slash = __strchrnul (pkg, '/');
-  if (slash == pkg)
+  /* The index has names of packages, not "." and "..".  */
+  if (slash == pkg || pkg[0] == '.')
     return FSWC_KERNEL;
   const char *rel = *slash == '/' ? slash + 1 : slash;
   int t = __fswc_lookup (call->idx, pkg, slash - pkg, rel, strlen (rel));
