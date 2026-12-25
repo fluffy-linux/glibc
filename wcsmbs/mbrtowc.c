@@ -70,13 +70,14 @@ __mbrtowc (wchar_t *pwc, const char *s, size_t n, mbstate_t *ps)
 
   /* Do a normal conversion.  */
   inbuf = (const unsigned char *) s;
-  endbuf = inbuf + n;
-  if (__glibc_unlikely (endbuf < inbuf))
+  if (__glibc_unlikely (n > ~(uintptr_t) 0 - (uintptr_t) inbuf))
     {
       endbuf = (const unsigned char *) ~(uintptr_t) 0;
       if (endbuf == inbuf)
 	goto ilseq;
     }
+  else
+    endbuf = inbuf + n;
   __gconv_fct fct = fcts->towc->__fct;
   if (fcts->towc->__shlib_handle != NULL)
     PTR_DEMANGLE (fct);
