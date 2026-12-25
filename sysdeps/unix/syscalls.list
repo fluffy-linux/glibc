@@ -58,13 +58,13 @@ select		-	select		Ci:iPPPP	__select	__libc_select select
 send		-	send		Ci:ibUi	__libc_send	__send send
 sendmsg		-	sendmsg		Ci:ipi	__libc_sendmsg	__sendmsg sendmsg
 sendto		-	sendto		Ci:ibUibn	__libc_sendto	__sendto sendto
-setdomain	-	setdomainname	i:si	setdomainname
+setdomain	-	setdomainname	i:sn	setdomainname
 setegid		-	setegid		i:i	__setegid	setegid
 seteuid		-	seteuid		i:i	__seteuid	seteuid
 setgid		-	setgid		i:i	__setgid	setgid
 setgroups	-	setgroups	i:ip	setgroups
 sethostid	-	sethostid	i:i	sethostid
-sethostname	-	sethostname	i:pi	sethostname
+sethostname	-	sethostname	i:pn	sethostname
 setpgid		-	setpgrp		i:ii	__setpgid	setpgid
 setpriority	-	setpriority	i:iii	__setpriority	setpriority
 setregid	-	setregid	i:ii	__setregid	setregid
@@ -88,6 +88,6 @@ umask		-	umask		Ei:i	__umask		umask
 uname		-	uname		i:p	__uname		uname
 unlink		-	unlink		i:s	__unlink	unlink
 utimes		-	utimes		i:sp	__utimes	utimes
-vhangup		-	vhangup		i:i	vhangup
+vhangup		-	vhangup		i:	vhangup
 write		-	write		Ci:ibU	__libc_write	__write write
 writev		-	writev		Ci:ipi	__writev	writev

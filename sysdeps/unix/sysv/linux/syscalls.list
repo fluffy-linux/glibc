@@ -5,16 +5,16 @@ bdflush		EXTRA	bdflush		i:ii	__compat_bdflush	bdflush@GLIBC_2.0:GLIBC_2.23
 capget		EXTRA	capget		i:pp	capget
 capset		EXTRA	capset		i:pp	capset
 create_module	EXTRA	create_module	3	__compat_create_module	create_module@GLIBC_2.0:GLIBC_2.23
-delete_module	EXTRA	delete_module	3	delete_module
+delete_module	EXTRA	delete_module	i:si	delete_module
 epoll_create1	EXTRA	epoll_create1	i:i	epoll_create1
 epoll_ctl	EXTRA	epoll_ctl	i:iiip	epoll_ctl
 eventfd		EXTRA	eventfd2	i:ii	eventfd
 execve		-	execve		i:spp	__execve	execve
 flock		-	flock		i:ii	__flock		flock
-fsconfig	EXTRA	fsconfig	i:iUsNi	fsconfig
-fsmount		EXTRA	fsmount		i:iUU	fsmount
-fsopen		EXTRA	fsopen		i:sU	fsopen
-fspick		EXTRA	fspick		i:isU	fspick
+fsconfig	EXTRA	fsconfig	i:iisPi	fsconfig
+fsmount		EXTRA	fsmount		i:iii	fsmount
+fsopen		EXTRA	fsopen		i:si	fsopen
+fspick		EXTRA	fspick		i:isi	fspick
 get_kernel_syms	EXTRA	get_kernel_syms	i:p	__compat_get_kernel_syms	get_kernel_syms@GLIBC_2.0:GLIBC_2.23
 getpid          -       getpid          Ei:     __getpid        getpid
 getegid		-	getegid		Ei:	__getegid	getegid
@@ -25,9 +25,9 @@ getppid		-	getppid		Ei:	__getppid	getppid
 getresuid	-	getresuid	i:ppp	getresuid
 getresgid	-	getresgid	i:ppp	getresgid
 getsid		-	getsid		i:i	getsid
-init_module	EXTRA	init_module	5	init_module
+init_module	EXTRA	init_module	i:pUs	init_module
 inotify_add_watch	EXTRA	inotify_add_watch	i:isi	inotify_add_watch
-inotify_init1	EXTRA	inotify_init1	i:I	inotify_init1
+inotify_init1	EXTRA	inotify_init1	i:i	inotify_init1
 inotify_rm_watch	EXTRA	inotify_rm_watch	i:ii	inotify_rm_watch
 ioperm		-	ioperm		i:UUi	ioperm
 iopl		-	iopl		i:i	iopl
@@ -37,21 +37,21 @@ mincore		-	mincore		i:aUV	mincore
 mlock		-	mlock		i:bU	mlock
 mlockall	-	mlockall	i:i	mlockall
 mount		EXTRA	mount		i:sssUp	__mount	mount
-mount_setattr	EXTRA	mount_setattr	i:isUpU	mount_setattr
-move_mount	EXTRA	move_mount	i:isisU	move_mount
+mount_setattr	EXTRA	mount_setattr	i:isipU	mount_setattr
+move_mount	EXTRA	move_mount	i:isisi	move_mount
 mseal		EXTRA	mseal		i:bUU	__mseal	mseal
 munlock		-	munlock		i:aU	munlock
 munlockall	-	munlockall	i:	munlockall
 nfsservctl	EXTRA	nfsservctl	i:ipp	__compat_nfsservctl	nfsservctl@GLIBC_2.0:GLIBC_2.28
-open_tree	EXTRA	open_tree	i:isU	open_tree
+open_tree	EXTRA	open_tree	i:isi	open_tree
 pipe2		-	pipe2		i:fi	__pipe2		pipe2
-pidfd_open	EXTRA	pidfd_open	i:iU	pidfd_open
-pidfd_getfd	EXTRA	pidfd_getfd	i:iiU	pidfd_getfd
+pidfd_open	EXTRA	pidfd_open	i:ii	pidfd_open
+pidfd_getfd	EXTRA	pidfd_getfd	i:iii	pidfd_getfd
 prctl		EXTRA	prctl		i:iiiii	__prctl		prctl __prctl_time64
 pivot_root	EXTRA	pivot_root	i:ss	pivot_root
-pidfd_send_signal	EXTRA	pidfd_send_signal	i:iiPU	pidfd_send_signal
-process_madvise EXTRA   process_madvise i:iPniU process_madvise
-process_mrelease EXTRA  process_mrelease i:iU   process_mrelease
+pidfd_send_signal	EXTRA	pidfd_send_signal	i:iiPi	pidfd_send_signal
+process_madvise EXTRA   process_madvise n:iPUii process_madvise
+process_mrelease EXTRA  process_mrelease i:ii   process_mrelease
 query_module	EXTRA	query_module	i:sipip	__compat_query_module	query_module@GLIBC_2.0:GLIBC_2.23
 quotactl	EXTRA	quotactl	i:isip	quotactl
 remap_file_pages -	remap_file_pages i:pUiUi	__remap_file_pages remap_file_pages
@@ -77,19 +77,19 @@ chown		-	chown		i:sii	__libc_chown	__chown chown
 fchownat	-	fchownat	i:isiii	fchownat
 linkat		-	linkat		i:isisi	linkat
 mkdirat		-	mkdirat		i:isi	mkdirat
-readlinkat	-	readlinkat	i:issU	readlinkat
+readlinkat	-	readlinkat	n:issU	readlinkat
 symlinkat	-	symlinkat	i:sis	symlinkat
 unlinkat	-	unlinkat	i:isi	unlinkat
 
 setxattr	-	setxattr	i:sspUi	setxattr
 lsetxattr	-	lsetxattr	i:sspUi	lsetxattr
 fsetxattr	-	fsetxattr	i:ispUi	fsetxattr
-getxattr	-	getxattr	i:sspU	getxattr
-lgetxattr	-	lgetxattr	i:sspU	lgetxattr
-fgetxattr	-	fgetxattr	i:ispU	fgetxattr
-listxattr	-	listxattr	i:ssU	listxattr
-llistxattr	-	llistxattr	i:ssU	llistxattr
-flistxattr	-	flistxattr	i:isU	flistxattr
+getxattr	-	getxattr	n:sspU	getxattr
+lgetxattr	-	lgetxattr	n:sspU	lgetxattr
+fgetxattr	-	fgetxattr	n:ispU	fgetxattr
+listxattr	-	listxattr	n:ssU	listxattr
+llistxattr	-	llistxattr	n:ssU	llistxattr
+flistxattr	-	flistxattr	n:isU	flistxattr
 removexattr	-	removexattr	i:ss	removexattr
 lremovexattr	-	lremovexattr	i:ss	lremovexattr
 fremovexattr	-	fremovexattr	i:is	fremovexattr
