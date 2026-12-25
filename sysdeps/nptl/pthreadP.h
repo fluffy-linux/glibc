@@ -235,6 +235,7 @@ extern void __pthread_unwind_next (__pthread_unwind_buf_t *__buf)
      ;
 /* NB: No hidden proto for __pthread_unwind_next: inside glibc, the
    legacy unwinding mechanism is used.  */
+extern __typeof (__pthread_unwind_next) ___pthread_unwind_next;
 
 extern void __pthread_register_cancel (__pthread_unwind_buf_t *__buf)
      __cleanup_fct_attribute;
@@ -664,7 +665,13 @@ int __pthread_attr_extension (struct pthread_attr *attr) attribute_hidden
 #ifdef SHARED
 # define PTHREAD_STATIC_FN_REQUIRE(name)
 #else
-# define PTHREAD_STATIC_FN_REQUIRE(name) __asm (".globl " #name);
+/* A reference in C and not .globl, because then the assembler and the linker
+   know that NAME is a function; by a declaration of its own, because
+   <libc-lockP.h> declares one of the functions weak.  */
+# define PTHREAD_STATIC_FN_REQUIRE(name) \
+  extern __typeof (name) required_##name __asm__ (#name);		      \
+  static __typeof (name) *const __attribute__ ((used)) require_##name	      \
+    = required_##name;
 #endif
 
 /* Make a deep copy of the attribute *SOURCE in *TARGET.  *TARGET is
