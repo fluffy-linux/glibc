@@ -75,7 +75,9 @@ typedef struct __jmp_buf_tag sigjmp_buf[1];
 
 /* Store the calling environment in ENV, also saving the
    signal mask if SAVEMASK is nonzero.  Return 0.  */
-# define sigsetjmp(env, savemask)	__sigsetjmp (env, savemask)
+# ifndef sigsetjmp
+#  define sigsetjmp(env, savemask)	__sigsetjmp (env, savemask)
+# endif
 
 /* Jump to the environment saved in ENV, making the
    sigsetjmp call there return VAL, or 1 if VAL is 0.

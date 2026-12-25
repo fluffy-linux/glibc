@@ -761,8 +761,10 @@ extern void __pthread_unwind_next (__pthread_unwind_buf_t *__buf)
    than jmp_buf.  The calls from the macros have __SAVEMASK set to 0,
    so nothing beyond the common prefix is used and this warning is a
    false positive.  Use an alias with its first argument declared to
-   use the type in the macros if possible to avoid this warning.  */
-#if __GNUC_PREREQ (11, 0)
+   use the type in the macros if possible to avoid this warning.
+   <bits/setjmp.h> may already have defined it as a macro.  */
+#ifdef __sigsetjmp_cancel
+#elif __GNUC_PREREQ (11, 0)
 extern int __REDIRECT_NTHNL (__sigsetjmp_cancel,
 			     (struct __cancel_jmp_buf_tag __env[1],
 			      int __savemask),
