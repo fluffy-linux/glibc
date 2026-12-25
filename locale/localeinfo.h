@@ -247,7 +247,9 @@ extern __thread locale_t __libc_tsd_LOCALE
    we can use __thread variables.  So only in that case do we attempt this.  */
 #ifndef SHARED
 # include <tls.h>
-# define NL_CURRENT_INDIRECT	1
+# ifndef NO_WEAK_TLS
+#  define NL_CURRENT_INDIRECT	1
+# endif
 #endif
 
 #ifdef NL_CURRENT_INDIRECT
