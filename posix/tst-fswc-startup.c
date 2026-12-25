@@ -26,12 +26,10 @@
    - a dynamically linked program builds, publishing a regular file of
      mode 0400 owned by its euid, in a directory of its own;
    - an index left by a mount namespace that no longer exists is swept
-     away by the next build of a process with CAP_SYS_ADMIN, which is
-     the only one listmount tells apart a dead namespace from a live one
-     it may not see;
-   - an unprivileged build never sweeps the index of a live namespace
-     (to it, every other namespace looks dead), and sweeps one that only
-     may be dead once it is more than a day old;
+     away by the next build, and that of a live one never, whether the
+     building process may look into that namespace or not (it has no
+     capabilities, or has them in a user namespace of its own only);
+   - so is the temporary file of a build that was killed;
    - a change to /sw makes the next start rebuild (a new file is renamed
      over the old one);
    - with /dev/shm read-only, or too small for the index, a start builds
@@ -41,6 +39,7 @@
    owned by another user); the builder returns at once when
    __libc_enable_secure is set.  */
 
+#include <array_length.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <glob.h>
@@ -130,35 +129,6 @@ run (const char *path, char *const argv[])
   TEST_VERIFY (WIFEXITED (status) && WEXITSTATUS (status) == 0);
 }
 
-/* Start a fresh dynamically linked process (this test, as a probe that
-   only exits) through the loader invocation the harness used.  With
-   NEWNS, in a mount namespace of its own, which dies with it.  Without
-   PRIVILEGED, it runs with no capabilities: still uid 0, but with
-   SECBIT_NOROOT, so execve grants it none.  */
-static void
-start_dynamic (char *self, bool newns, bool privileged)
-{
-  pid_t pid = xfork ();
-  if (pid == 0)
-    {
-      if (newns && unshare (CLONE_NEWNS) != 0)
-        _exit (126);
-      if (!privileged
-          && prctl (PR_SET_SECUREBITS, SECBIT_NOROOT | SECBIT_NOROOT_LOCKED)
-             != 0)
-        _exit (125);
-      setenv ("FSWC_STARTUP_PROBE", "1", 1);
-      char *argv[] = { self, (char *) "--direct", NULL };
-      struct support_spawn_wrapped *w = support_spawn_wrap (self, argv,
-                                                            NULL, 0);
-      execve (w->path, w->argv, w->envp);
-      _exit (127);
-    }
-  int status;
-  xwaitpid (pid, &status, 0);
-  TEST_VERIFY (WIFEXITED (status) && WEXITSTATUS (status) == 0);
-}
-
 /* Enter a user namespace as uid 0 (not, as support_become_root does, as
    our own uid), so that the processes we start keep their capabilities
    across execve, and a mount namespace with private propagation.  */
@@ -184,31 +154,37 @@ become_root (void)
   return mount ("none", "/", NULL, MS_REC | MS_PRIVATE, NULL) == 0;
 }
 
-/* The index in G other than OURS.  */
-static char *
-other_index (const char *ours)
-{
-  glob_t g;
-  char *r = NULL;
-  indexes (&g);
-  for (size_t i = 0; i < g.gl_pathc; ++i)
-    if (strcmp (g.gl_pathv[i], ours) != 0)
-      r = xstrdup (g.gl_pathv[i]);
-  if (g.gl_pathc > 0)
-    globfree (&g);
-  TEST_VERIFY_EXIT (r != NULL);
-  return r;
-}
+/* Which namespaces a process that start_dynamic starts gets of its own;
+   they die with it.  */
+enum namespaces { OURS, NEW_MOUNT, NEW_USER_AND_MOUNT };
 
-/* Make PATH look two days old.  */
+/* Start a fresh dynamically linked process (this test, as a probe that
+   only exits) through the loader invocation the harness used, in
+   NAMESPACES.  Without PRIVILEGED, it runs with no capabilities: still
+   uid 0, but with SECBIT_NOROOT, so execve grants it none.  */
 static void
-age (const char *path)
+start_dynamic (char *self, enum namespaces namespaces, bool privileged)
 {
-  struct timespec ts[2];
-  TEST_COMPARE (clock_gettime (CLOCK_REALTIME, &ts[0]), 0);
-  ts[0].tv_sec -= 2 * 24 * 60 * 60;
-  ts[1] = ts[0];
-  TEST_COMPARE (utimensat (AT_FDCWD, path, ts, 0), 0);
+  pid_t pid = xfork ();
+  if (pid == 0)
+    {
+      if ((namespaces == NEW_MOUNT && unshare (CLONE_NEWNS) != 0)
+          || (namespaces == NEW_USER_AND_MOUNT && !become_root ()))
+        _exit (126);
+      if (!privileged
+          && prctl (PR_SET_SECUREBITS, SECBIT_NOROOT | SECBIT_NOROOT_LOCKED)
+             != 0)
+        _exit (125);
+      setenv ("FSWC_STARTUP_PROBE", "1", 1);
+      char *argv[] = { self, (char *) "--direct", NULL };
+      struct support_spawn_wrapped *w = support_spawn_wrap (self, argv,
+                                                            NULL, 0);
+      execve (w->path, w->argv, w->envp);
+      _exit (127);
+    }
+  int status;
+  xwaitpid (pid, &status, 0);
+  TEST_VERIFY (WIFEXITED (status) && WEXITSTATUS (status) == 0);
 }
 
 /* Let a coarse-clock tick pass, so that the builder does not decline
@@ -249,7 +225,7 @@ do_test (int argc, char *argv[])
   TEST_COMPARE (count_indexes (), 0);
 
   /* A dynamic one does.  */
-  start_dynamic (argv[0], false, true);
+  start_dynamic (argv[0], OURS, true);
   show ("a dynamic start");
   glob_t g;
   TEST_COMPARE (indexes (&g), 1);
@@ -266,57 +242,68 @@ do_test (int argc, char *argv[])
   xstat (dir, &dst);
   TEST_COMPARE (dst.st_uid, geteuid ());
   TEST_COMPARE (dst.st_mode & 0077, 0);
-  free (dir);
 
   /* A second start finds the index valid and leaves it alone.  */
-  start_dynamic (argv[0], false, true);
+  start_dynamic (argv[0], OURS, true);
   struct stat again;
   TEST_COMPARE (lstat (ours, &again), 0);
   TEST_COMPARE (again.st_ino, ist.st_ino);
 
   /* A start in a mount namespace of its own builds that namespace's
      index and keeps ours, whose namespace is alive.  Once that namespace
-     is gone, the next privileged build sweeps its index.  */
-  start_dynamic (argv[0], true, true);
-  show ("a privileged start in a new mount namespace");
-  TEST_COMPARE (count_indexes (), 2);
-  TEST_COMPARE (unlink (ours), 0);
-  start_dynamic (argv[0], false, true);
-  show ("removing ours and a privileged start");
-  TEST_COMPARE (indexes (&g), 1);
-  TEST_COMPARE_STRING (g.gl_pathv[0], ours);
-  globfree (&g);
+     is gone, the next build sweeps its index.  So does a start that may
+     not look into our namespace: one with no capabilities, and one that
+     has them all, but in a user namespace of its own.  */
+  static const struct
+  {
+    const char *what;
+    enum namespaces namespaces;
+    bool privileged;
+  } others[] =
+    {
+      { "a start in a new mount namespace", NEW_MOUNT, true },
+      { "an unprivileged one", NEW_MOUNT, false },
+      { "one in a new user namespace too", NEW_USER_AND_MOUNT, true },
+    };
+  for (size_t i = 0; i < array_length (others); ++i)
+    for (int privileged = 0; privileged < 2; ++privileged)
+      {
+        start_dynamic (argv[0], others[i].namespaces, others[i].privileged);
+        show (others[i].what);
+        TEST_COMPARE (count_indexes (), 2);
+        TEST_COMPARE (unlink (ours), 0);
+        start_dynamic (argv[0], OURS, privileged);
+        show ("removing ours and a start here");
+        TEST_COMPARE (indexes (&g), 1);
+        TEST_COMPARE_STRING (g.gl_pathv[0], ours);
+        globfree (&g);
+      }
 
-  /* An unprivileged build in a namespace of its own cannot see ours, but
-     must not take it for dead.  */
-  start_dynamic (argv[0], true, false);
-  show ("an unprivileged start in a new mount namespace");
-  TEST_COMPARE (count_indexes (), 2);
-  char *dead = other_index (ours);
-
-  /* That namespace is gone now, but an unprivileged build cannot tell, so
-     its index stays while it is young...  */
+  /* A build also removes the temporary file of one that was killed, but
+     not a young one, whose build may still be running.  */
+  char *killed = xasprintf ("%s/.tmp-killed", dir);
+  char *running = xasprintf ("%s/.tmp-running", dir);
+  xclose (xopen (killed, O_WRONLY | O_CREAT, 0600));
+  xclose (xopen (running, O_WRONLY | O_CREAT, 0600));
+  struct timespec times[2];
+  TEST_COMPARE (clock_gettime (CLOCK_REALTIME, &times[0]), 0);
+  times[0].tv_sec -= 2 * 60;
+  times[1] = times[0];
+  TEST_COMPARE (utimensat (AT_FDCWD, killed, times, 0), 0);
   TEST_COMPARE (unlink (ours), 0);
-  start_dynamic (argv[0], false, false);
-  show ("removing ours and an unprivileged start");
-  TEST_COMPARE (count_indexes (), 2);
-  TEST_VERIFY (access (dead, F_OK) == 0);
-
-  /* ... and goes once it is more than a day old.  */
-  age (dead);
-  TEST_COMPARE (unlink (ours), 0);
-  start_dynamic (argv[0], false, false);
-  show ("aging it, removing ours and an unprivileged start");
-  TEST_COMPARE (indexes (&g), 1);
-  TEST_COMPARE_STRING (g.gl_pathv[0], ours);
-  globfree (&g);
-  free (dead);
+  start_dynamic (argv[0], OURS, true);
+  show ("leaving two temporary files, removing ours and a start here");
+  TEST_COMPARE (access (killed, F_OK), -1);
+  TEST_COMPARE (unlink (running), 0);
+  free (killed);
+  free (running);
+  free (dir);
 
   /* A change to the prefix makes the next start rebuild.  */
   TEST_COMPARE (lstat (ours, &ist), 0);
   xmkdir (PREFIX "/newpkg", 0755);
   next_tick ();
-  start_dynamic (argv[0], false, true);
+  start_dynamic (argv[0], OURS, true);
   TEST_COMPARE (lstat (ours, &again), 0);
   TEST_VERIFY (again.st_ino != ist.st_ino);
 
@@ -332,12 +319,12 @@ do_test (int argc, char *argv[])
   next_tick ();
   if (mount ("tmpfs", "/dev/shm", "tmpfs", MS_RDONLY, "mode=1777") != 0)
     FAIL_EXIT1 ("mount read-only tmpfs on /dev/shm: %m");
-  start_dynamic (argv[0], false, true);
+  start_dynamic (argv[0], OURS, true);
   TEST_COMPARE (count_indexes (), 0);
   TEST_COMPARE (umount2 ("/dev/shm", MNT_DETACH), 0);
   if (mount ("tmpfs", "/dev/shm", "tmpfs", 0, "mode=1777,size=8k") != 0)
     FAIL_EXIT1 ("mount small tmpfs on /dev/shm: %m");
-  start_dynamic (argv[0], false, true);
+  start_dynamic (argv[0], OURS, true);
   show ("a start with a full /dev/shm");
   TEST_COMPARE (count_indexes (), 0);
   glob_t left;
@@ -349,7 +336,7 @@ do_test (int argc, char *argv[])
 
   /* With room again, the index is built, and it is bigger than the small
      /dev/shm was, so that case really ran out of space.  */
-  start_dynamic (argv[0], false, true);
+  start_dynamic (argv[0], OURS, true);
   TEST_COMPARE (lstat (ours, &ist), 0);
   TEST_VERIFY (ist.st_size > 8192);
 

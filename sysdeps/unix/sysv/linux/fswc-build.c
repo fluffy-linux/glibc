@@ -573,8 +573,10 @@ publish (int dirfd, const char *name, const char *data, size_t len)
 
 /* Sweeping.  */
 
-/* Does the mount namespace MNTNS_ID still exist?  listmount on a dead
-   namespace fails with ENOENT; on a live one we cannot inspect, EPERM.  */
+/* Is the mount namespace MNTNS_ID gone?  Of one that is, listmount and
+   statmount both say ENOENT.  Of a live one that this process may not look
+   into (it lacks CAP_SYS_ADMIN in the user namespace that owns it),
+   listmount says ENOENT too, but statmount says EPERM.  */
 static bool
 mntns_gone (uint64_t mntns_id)
 {
@@ -585,49 +587,15 @@ mntns_gone (uint64_t mntns_id)
       .mnt_id = FSWC_LSMT_ROOT,
       .mnt_ns_id = mntns_id,
     };
-  return INTERNAL_SYSCALL_CALL (listmount, &req, &id, 1, 0) == -ENOENT;
-}
-
-/* Does this process have CAP_SYS_ADMIN (in its user namespace)?  Without
-   it, listmount reports every other mount namespace as missing, live or
-   not, so mntns_gone proves nothing.  */
-static bool
-sees_other_mntns (void)
-{
-  struct
-  {
-    uint32_t version;
-    int pid;
-  } hdr = { 0x20080522, 0 };    /* _LINUX_CAPABILITY_VERSION_3.  */
-  struct
-  {
-    uint32_t effective, permitted, inheritable;
-  } data[2];
-  return (INTERNAL_SYSCALL_CALL (capget, &hdr, data) == 0
-          && (data[0].effective & (1u << 21)) != 0);    /* CAP_SYS_ADMIN.  */
-}
-
-/* How old an index of a namespace that only might be gone must be before
-   an unprivileged sweep removes it.  A live one removed by mistake costs
-   its namespace one rebuild.  */
-enum { UNSURE_AGE = 24 * 60 * 60 };
-
-/* Was NAME in DIRFD last modified more than AGE seconds before NOW?  */
-static bool
-older_than (int dirfd, const char *name, int64_t now, int64_t age)
-{
-  struct statx stx;
-  return INTERNAL_SYSCALL_CALL (statx, dirfd, name, AT_SYMLINK_NOFOLLOW,
-                                STATX_MTIME, &stx) == 0
-         && now - stx.stx_mtime.tv_sec > age;
+  return INTERNAL_SYSCALL_CALL (listmount, &req, &id, 1, 0) == -ENOENT
+         && INTERNAL_SYSCALL_CALL (statmount, &req, NULL, 0, 0) == -ENOENT;
 }
 
 /* In DIRFD, remove indexes and locks of dead mount namespaces, and
-   temporary files older than a minute.  SURE says whether listmount can
-   tell a dead namespace from one this process may not see; if not, only
-   files older than UNSURE_AGE go.  Returns whether DIRFD is now empty.  */
+   temporary files last modified more than a minute before NOW.  Returns
+   whether DIRFD is now empty.  */
 static bool
-sweep_dir (struct build *b, int dirfd, int64_t now, bool sure)
+sweep_dir (struct build *b, int dirfd, int64_t now)
 {
   size_t first;
   long count = list_dir (b, dirfd, &first);
@@ -651,11 +619,16 @@ sweep_dir (struct build *b, int dirfd, int64_t now, bool sure)
           uint64_t id = 0;
           while (*ns >= '0' && *ns <= '9')
             id = id * 10 + (*ns++ - '0');
-          remove = *ns == '-' && mntns_gone (id)
-                   && (sure || older_than (dirfd, name, now, UNSURE_AGE));
+          remove = *ns == '-' && mntns_gone (id);
         }
       else if (strncmp (name, ".tmp-", 5) == 0)
-        remove = older_than (dirfd, name, now, 60);
+        {
+          struct statx stx;
+          remove = INTERNAL_SYSCALL_CALL (statx, dirfd, name,
+                                          AT_SYMLINK_NOFOLLOW, STATX_MTIME,
+                                          &stx) == 0
+                   && now - stx.stx_mtime.tv_sec > 60;
+        }
       if (!(remove && INTERNAL_SYSCALL_CALL (unlinkat, dirfd, name, 0) == 0))
         ++kept;
     }
@@ -678,7 +651,6 @@ sweep (struct build *b)
                                     O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0);
   if (INTERNAL_SYSCALL_ERROR_P (shm))
     return;
-  bool sure = sees_other_mntns ();
   size_t first;
   long count = list_dir (b, shm, &first);
   size_t pos = first;
@@ -700,7 +672,7 @@ sweep (struct build *b)
       bool mine = INTERNAL_SYSCALL_CALL (statx, fd, "", AT_EMPTY_PATH,
                                          STATX_UID, &stx) == 0
                   && stx.stx_uid == b->euid;
-      bool empty = mine && sweep_dir (b, fd, ts.tv_sec, sure);
+      bool empty = mine && sweep_dir (b, fd, ts.tv_sec);
       INTERNAL_SYSCALL_CALL (close, fd);
       if (empty)
         INTERNAL_SYSCALL_CALL (unlinkat, shm, b->scratch.base + name_off,

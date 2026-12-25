@@ -1664,7 +1664,8 @@ index_path (void)
                          | minor (st.st_dev),
                          (unsigned long long) st.st_ino);
   glob_t g;
-  TEST_COMPARE (glob (pat, 0, NULL, &g), 0);
+  if (glob (pat, 0, NULL, &g) != 0)
+    FAIL_EXIT1 ("no index: %s", pat);
   TEST_COMPARE (g.gl_pathc, 1);
   char *r = xstrdup (g.gl_pathv[0]);
   globfree (&g);
