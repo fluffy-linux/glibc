@@ -206,6 +206,11 @@ while read file srcfile caller syscall args strong weak; do
     esac
   done
 
+  # The key letters of the result and of the arguments, for a template
+  # in C, which needs their types.
+  result=${args%%:*}
+  types=`echo "${args#*:}" | sed 's/./, &/g; s/^, //'`
+
   # Make sure only the first syscall rule is used, if multiple dirs
   # define the same syscall.
   echo ''
@@ -267,6 +272,8 @@ while read file srcfile caller syscall args strong weak; do
 	\$(make-target-directory)
 	(echo '#define SYSCALL_NAME $syscall'; \\
 	 echo '#define SYSCALL_NARGS $nargs'; \\
+	 echo '#define SYSCALL_RESULT $result'; \\
+	 echo '#define SYSCALL_ARGS $types'; \\
 	 echo '#define SYSCALL_ULONG_ARG_1 $ulong_arg_1'; \\
 	 echo '#define SYSCALL_ULONG_ARG_2 $ulong_arg_2'; \\
 	 echo '#define SYSCALL_SYMBOL $strong'; \\
