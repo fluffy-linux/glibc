@@ -1,0 +1,9 @@
+case "$machine" in
+wasm64*)
+	base_machine=wasm
+	machine=wasm
+	# The check looks for symbols that a function with a trap needs, and finds
+	# __stack_pointer, which the linker defines.
+	libc_cv_builtin_trap=yes
+	;;
+esac
