@@ -1,0 +1,7 @@
+libc {
+  GLIBC_2.44 {
+    # What the compiler and the macros of <setjmp.h> and <dlfcn.h> call.
+    __wasm_longjmp; __wasm_setjmp; __wasm_setjmp_test; __sigjmp_save;
+    __dlopen_from; __dlsym_from; __dlvsym_from;
+  }
+}

@@ -32,7 +32,10 @@ extern void __libc_siglongjmp (sigjmp_buf env, int val)
 extern void __libc_longjmp (sigjmp_buf env, int val)
      __attribute__ ((noreturn)) attribute_hidden;
 
+#ifndef __wasm__
+/* (There the compiler knows it by its name, and no other name will do.)  */
 libc_hidden_proto (_setjmp)
+#endif
 libc_hidden_proto (__sigsetjmp)
 
 # if IS_IN (rtld)

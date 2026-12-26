@@ -1,0 +1,11 @@
+# This file is generated from configure.ac by Autoconf.  DO NOT EDIT!
+ # Local configure fragment for sysdeps/wasm.
+
+# Every file can be moved: a program too, and a static one.
+printf "%s\n" "#define SUPPORT_STATIC_PIE 1" >>confdefs.h
+
+
+# The check for it assembles data into the text section, which can't be done.
+# Only tests of position independent programs want to know.
+libc_cv_pde_load_address=0
+
