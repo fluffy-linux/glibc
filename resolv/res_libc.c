@@ -99,7 +99,7 @@ extern __thread struct __res_state *__libc_resp
 
 /* We declare this with compat_symbol so that it's not
    visible at link time.  Programs must use the accessor functions.  */
-#ifdef SHARED
+#if defined SHARED && SHLIB_COMPAT (libc, GLIBC_2_0, GLIBC_2_44)
 compat_symbol (libc, _res, _res, GLIBC_2_0);
 #endif
 
