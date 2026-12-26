@@ -81,6 +81,18 @@ ___dlopen (const char *file, int mode)
     return dlopen_implementation (file, mode, RETURN_ADDRESS (0));
 }
 versioned_symbol (libc, ___dlopen, dlopen, GLIBC_2_34);
+# ifdef DL_CALLER_IS_PASSED
+/* A function of WebAssembly can't see its return address.  So <dlfcn.h> has
+   the caller pass an address of its own, that of the hidden __dso_handle.  */
+void *
+__dlopen_from (const char *file, int mode, const void *caller)
+{
+  if (GLRO (dl_dlfcn_hook) != NULL)
+    return GLRO (dl_dlfcn_hook)->dlopen (file, mode, (void *) caller);
+  else
+    return dlopen_implementation (file, mode, (void *) caller);
+}
+# endif
 
 # if OTHER_SHLIB_COMPAT (libdl, GLIBC_2_1, GLIBC_2_34)
 compat_symbol (libdl, ___dlopen, dlopen, GLIBC_2_1);
@@ -100,4 +112,7 @@ ___dlopen (const char *file, int mode)
 }
 weak_alias (___dlopen, dlopen)
 static_link_warning (dlopen)
+# ifdef DL_CALLER_IS_PASSED
+strong_alias (__dlopen, __dlopen_from)
+# endif
 #endif /* !SHARED */
