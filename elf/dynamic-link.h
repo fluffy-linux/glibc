@@ -193,6 +193,12 @@ enum elf_dynamic_reloc_pass
 #  define ELF_DYNAMIC_DO_RELA(map, scope, lazy, skip_ifunc, pass) /* Nothing.  */
 # endif
 
+/* The run-time address for a word that is a place in MAP's file, which is
+   loaded at BASE.  */
+# ifndef ELF_RELR_VALUE
+#  define ELF_RELR_VALUE(map, base, value) ((value) + (base))
+# endif
+
 # define ELF_DYNAMIC_DO_RELR(map)					      \
   do {									      \
     ElfW(Addr) l_addr = (map)->l_addr, *where = NULL;			      \
@@ -208,13 +214,14 @@ enum elf_dynamic_reloc_pass
 	if ((entry & 1) == 0)						      \
 	  {								      \
 	    where = (ElfW(Addr) *)(l_addr + entry);			      \
-	    *where++ += l_addr;						      \
+	    *where = ELF_RELR_VALUE (map, l_addr, *where);		      \
+	    where++;							      \
 	  }								      \
 	else 								      \
 	  {								      \
 	    for (long int i = 0; (entry >>= 1) != 0; i++)		      \
 	      if ((entry & 1) != 0)					      \
-		where[i] += l_addr;					      \
+		where[i] = ELF_RELR_VALUE (map, l_addr, where[i]);	      \
 	    where += CHAR_BIT * sizeof(ElfW(Relr)) - 1;			      \
 	  }								      \
       }									      \

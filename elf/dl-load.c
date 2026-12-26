@@ -999,7 +999,7 @@ _dl_pt_load_iterator_init (struct dl_pt_load_iterator *it, int fd,
   it->phoff = phoff;
   it->phnum = phnum;
   it->idx = 0;
-  it->pagesize = GLRO (dl_pagesize);
+  it->pagesize = ELF_LOAD_PAGESIZE;
   it->p_align_max = 0;
   it->nloadcmds = 0;
   it->first_mapstart = 0;
@@ -1384,7 +1384,8 @@ _dl_map_object_from_fd (const char *name, const char *origname, int fd,
 	  goto lose_errno;
 	}
       if ((size_t) __pread64_nocancel (fd, newp, phdr_size,
-				       header.e_phoff) != phdr_size)
+				       ELF_FILE_START + header.e_phoff)
+	  != phdr_size)
 	{
 	  free (newp);
 	  errstring = N_("cannot read file data");
@@ -1447,7 +1448,7 @@ cannot enable executable stack as shared object requires");
   /* If this is ET_EXEC, we should have loaded it as lt_executable.  */
   assert (type != ET_EXEC || l->l_type == lt_executable);
 
-  l->l_entry += l->l_addr;
+  l->l_entry = ELF_RELR_VALUE (l, l->l_addr, l->l_entry);
 
   if (__glibc_unlikely (GLRO(dl_debug_mask) & DL_DEBUG_FILES))
     _dl_debug_printf ("\
@@ -1664,8 +1665,9 @@ open_verify (const char *name, int fd,
       /* Read in the header.  */
       do
 	{
-	  ssize_t retlen = __read_nocancel (fd, fbp->buf + fbp->len,
-					    sizeof (fbp->buf) - fbp->len);
+	  ssize_t retlen = __pread64_nocancel (fd, fbp->buf + fbp->len,
+					       sizeof (fbp->buf) - fbp->len,
+					       ELF_FILE_START + fbp->len);
 	  if (retlen <= 0)
 	    break;
 	  fbp->len += retlen;

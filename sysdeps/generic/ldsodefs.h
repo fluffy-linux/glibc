@@ -109,10 +109,12 @@ typedef struct link_map *lookup_t;
 
 /* Calculate the address of symbol REF using the base address from map MAP,
    if non-NULL.  Don't check for NULL map if MAP_SET is TRUE.  */
-#define SYMBOL_ADDRESS(map, ref, map_set)				\
+#ifndef SYMBOL_ADDRESS
+# define SYMBOL_ADDRESS(map, ref, map_set)				\
   ((ref) == NULL ? 0							\
    : (__glibc_unlikely ((ref)->st_shndx == SHN_ABS) ? 0			\
       : LOOKUP_VALUE_ADDRESS (map, map_set)) + (ref)->st_value)
+#endif
 
 /* Type of a constructor function, in DT_INIT, DT_INIT_ARRAY,
    DT_PREINIT_ARRAY.  */
@@ -134,12 +136,19 @@ typedef void (*fini_t) (void);
 #endif
 
 /* On some architectures dladdr can't use st_size of all symbols this way.  */
-#define DL_ADDR_SYM_MATCH(L, SYM, MATCHSYM, ADDR) \
+#ifndef DL_ADDR_SYM_MATCH
+# define DL_ADDR_SYM_MATCH(L, SYM, MATCHSYM, ADDR) \
   ((ADDR) >= (L)->l_addr + (SYM)->st_value				\
    && ((((SYM)->st_shndx == SHN_UNDEF || (SYM)->st_size == 0)		\
 	&& (ADDR) == (L)->l_addr + (SYM)->st_value)			\
        || (ADDR) < (L)->l_addr + (SYM)->st_value + (SYM)->st_size)	\
    && ((MATCHSYM) == NULL || (MATCHSYM)->st_value < (SYM)->st_value))
+#endif
+
+/* Is ADDR in MAP, though not in its memory?  */
+#ifndef DL_ADDR_ELSEWHERE_IN_MAP
+# define DL_ADDR_ELSEWHERE_IN_MAP(map, addr) false
+#endif
 
 /* According to the ELF gABI no STV_HIDDEN or STV_INTERNAL symbols are
    expected to be present in dynamic symbol tables as they should have
