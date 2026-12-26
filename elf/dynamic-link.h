@@ -208,13 +208,14 @@ enum elf_dynamic_reloc_pass
 	if ((entry & 1) == 0)						      \
 	  {								      \
 	    where = (ElfW(Addr) *)(l_addr + entry);			      \
-	    *where++ += l_addr;						      \
+	    *where = ELF_RELR_VALUE (map, l_addr, *where);		      \
+	    where++;							      \
 	  }								      \
 	else 								      \
 	  {								      \
 	    for (long int i = 0; (entry >>= 1) != 0; i++)		      \
 	      if ((entry & 1) != 0)					      \
-		where[i] += l_addr;					      \
+		where[i] = ELF_RELR_VALUE (map, l_addr, where[i]);	      \
 	    where += CHAR_BIT * sizeof(ElfW(Relr)) - 1;			      \
 	  }								      \
       }									      \

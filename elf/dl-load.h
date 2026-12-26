@@ -29,6 +29,15 @@
 #include <not-cancel.h>
 
 
+/* Where in a shared object's file the ELF header is, and what its segments
+   are aligned to.  A machine can have others in its dl-lookupcfg.h.  */
+#ifndef ELF_FILE_START
+# define ELF_FILE_START 0
+#endif
+#ifndef ELF_LOAD_PAGESIZE
+# define ELF_LOAD_PAGESIZE GLRO (dl_pagesize)
+#endif
+
 /* Type for the buffer we put the ELF header and hopefully the program
    header.  This buffer does not really have to be too large.  In most
    cases the program header follows the ELF header directly.  If this
