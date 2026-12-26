@@ -72,6 +72,18 @@ ___dlvsym (void *handle, const char *name, const char *version)
     return dlvsym_implementation (handle, name, version, RETURN_ADDRESS (0));
 }
 versioned_symbol (libc, ___dlvsym, dlvsym, GLIBC_2_34);
+# ifdef DL_CALLER_IS_PASSED
+/* See dlopen.c.  */
+void *
+__dlvsym_from (void *handle, const char *name, const char *version,
+	       const void *caller)
+{
+  if (GLRO (dl_dlfcn_hook) != NULL)
+    return GLRO (dl_dlfcn_hook)->dlvsym (handle, name, version, (void *) caller);
+  else
+    return dlvsym_implementation (handle, name, version, (void *) caller);
+}
+# endif
 
 # if OTHER_SHLIB_COMPAT (libdl, GLIBC_2_1, GLIBC_2_34)
 compat_symbol (libdl, ___dlvsym, dlvsym, GLIBC_2_1);
@@ -91,4 +103,7 @@ ___dlvsym (void *handle, const char *name, const char *version)
   return __dlvsym (handle, name, version, RETURN_ADDRESS (0));
 }
 weak_alias (___dlvsym, dlvsym)
+# ifdef DL_CALLER_IS_PASSED
+strong_alias (__dlvsym, __dlvsym_from)
+# endif
 #endif /* !SHARED */
