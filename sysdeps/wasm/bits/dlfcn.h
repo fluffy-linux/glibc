@@ -68,8 +68,10 @@ __END_DECLS
    want to know from which object they are called: for RTLD_NEXT, $ORIGIN and
    namespaces.  So the calling object says it, with an address of its own:
    every object has a __dso_handle.  (Whoever takes the address of dlsym gets a
-   function that takes the main program for its caller.)  */
-#ifndef _LIBC
+   function that takes the main program for its caller.)  In glibc itself only
+   those libraries do so that a program gets by LD_PRELOAD and that ask for the
+   next definition of a function (sysdeps/wasm/Makefile).  */
+#if !defined _LIBC || defined __DLFCN_CALLER_IS_PASSED
 __BEGIN_DECLS
 
 extern char __dlfcn_here[] __asm__ ("__dso_handle")

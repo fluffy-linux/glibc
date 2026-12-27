@@ -21,3 +21,10 @@ long-double-fcts = yes
 # There is one rounding mode, and there are no floating-point exceptions: the
 # compiler warns about the options that ask it to respect others.
 sysdep-CFLAGS += -fno-rounding-math -fno-trapping-math
+
+# These two become libraries for LD_PRELOAD, and call dlsym with RTLD_NEXT: they
+# have to say who asks, or they find themselves (bits/dlfcn.h).
+ifeq ($(subdir),malloc)
+CFLAGS-malloc-debug.c += -D__DLFCN_CALLER_IS_PASSED
+CFLAGS-memusage.c += -D__DLFCN_CALLER_IS_PASSED
+endif
