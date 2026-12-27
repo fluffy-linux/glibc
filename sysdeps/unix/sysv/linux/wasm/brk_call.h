@@ -27,8 +27,9 @@ static inline void *
 __brk_call (void *addr)
 {
   char *new = addr, *old;
+  internal_sigset_t signals;
 
-  __libc_lock_lock (__memory_lock);
+  __memory_lock_take (&signals);
   old = __memory_break;
   if (new >= __heap_base && MEMORY_PAGES (new) < MEMORY_PAGES (old))
     memset (&__memory_free[MEMORY_PAGES (new)], 1,
@@ -40,6 +41,6 @@ __brk_call (void *addr)
   if (new > old)
     memset (old, 0, MIN (new, MEMORY_PAGE (MEMORY_PAGES (old))) - old);
   __memory_break = new;
-  __libc_lock_unlock (__memory_lock);
+  __memory_lock_give (&signals);
   return new;
 }

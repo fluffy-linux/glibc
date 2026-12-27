@@ -25,6 +25,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sysdep.h>
+#include <internal-signals.h>
 #include <libc-lock.h>
 
 /* A program has one memory, which begins at address 0 and can only grow, by
@@ -57,6 +58,23 @@ extern size_t __memory_end attribute_hidden;
    is what brk remembers of the kernel's answers.  */
 extern char *__memory_break attribute_hidden;
 __libc_lock_define (extern, __memory_lock attribute_hidden)
+
+/* While a thread has the lock it gets no signal.  Its handler may call _Fork,
+   which has to wait for the lock (arch-fork.h) and would do so for ever; or
+   mmap, which other machines' kernels do whatever the program was at.  */
+static inline void
+__memory_lock_take (internal_sigset_t *signals)
+{
+  internal_signal_block_all (signals);
+  __libc_lock_lock (__memory_lock);
+}
+
+static inline void
+__memory_lock_give (const internal_sigset_t *signals)
+{
+  __libc_lock_unlock (__memory_lock);
+  internal_signal_restore_set (signals);
+}
 
 /* Make zeros of the LEN bytes at P, but write only where there is something
    else.  A page that the program has never written isn't in the computer's

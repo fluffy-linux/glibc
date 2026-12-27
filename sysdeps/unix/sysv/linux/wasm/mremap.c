@@ -52,9 +52,10 @@ __mremap (void *addr, size_t old_len, size_t new_len, int flags, ...)
     }
 
   size_t end = MEMORY_PAGES (addr) + old;
-  __libc_lock_lock (__memory_lock);
+  internal_sigset_t signals;
+  __memory_lock_take (&signals);
   bool taken = __memory_take (end, end + new - old);
-  __libc_lock_unlock (__memory_lock);
+  __memory_lock_give (&signals);
   if (taken)
     return addr;
   if (!(flags & MREMAP_MAYMOVE))

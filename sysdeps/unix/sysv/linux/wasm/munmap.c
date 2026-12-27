@@ -38,14 +38,15 @@ __munmap (void *addr, size_t len)
   if (__shared_maps != NULL)
     left = __shared_maps_write (addr, n << 16, true, NULL);
 #endif
-  __libc_lock_lock (__memory_lock);
+  internal_sigset_t signals;
+  __memory_lock_take (&signals);
 #if !IS_IN (rtld)
   for (; left != NULL; left = left->next)
     memset (&__memory_free[MEMORY_PAGES (left)], 1,
 	    MEMORY_PAGES (SHARED_RECORD_SIZE (left->pages * SHARED_PAGE)));
 #endif
   memset (&__memory_free[first], 1, n);
-  __libc_lock_unlock (__memory_lock);
+  __memory_lock_give (&signals);
   return 0;
 }
 libc_hidden_def (__munmap)

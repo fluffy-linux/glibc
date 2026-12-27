@@ -52,6 +52,7 @@ void *
 __mmap64 (void *addr, size_t len, int prot, int flags, int fd, off64_t offset)
 {
   size_t n = MEMORY_PAGES (len), record = 0;
+  internal_sigset_t signals;
   char *p;
 
   if (len == 0 || (offset & 0xffff) != 0)
@@ -74,16 +75,16 @@ __mmap64 (void *addr, size_t len, int prot, int flags, int fd, off64_t offset)
 	return (void *) INLINE_SYSCALL_ERROR_RETURN_VALUE (EINVAL);
       if (MEMORY_PAGES (p) + n > __builtin_wasm_memory_size (0))
 	return (void *) INLINE_SYSCALL_ERROR_RETURN_VALUE (ENOMEM);
-      __libc_lock_lock (__memory_lock);
+      __memory_lock_take (&signals);
       memset (&__memory_free[MEMORY_PAGES (p)], 0, n);
-      __libc_lock_unlock (__memory_lock);
+      __memory_lock_give (&signals);
       __memory_clear (p, n << 16);
     }
   else
     {
-      __libc_lock_lock (__memory_lock);
+      __memory_lock_take (&signals);
       p = allocate (n + record);
-      __libc_lock_unlock (__memory_lock);
+      __memory_lock_give (&signals);
       if (p == NULL)
 	return (void *) INLINE_SYSCALL_ERROR_RETURN_VALUE (ENOMEM);
     }
