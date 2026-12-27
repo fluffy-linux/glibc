@@ -36,6 +36,12 @@
 /* This test would cause a stack overflow on glibc 2.42 and earlier.  */
 #define MAX_STACK_SIZE (8 * 1024 * 1024)
 
+static int
+dummy_err (const char *epath, int eerrno)
+{
+  return 0;
+}
+
 static void
 touch_temp_reg (const char *path)
 {
@@ -140,7 +146,6 @@ do_test (void)
 
   /* Verify wildcard fast paths vs uncached errfunc slow path on both the
      guaranteed temp tree and (when present) any erofs parent prefix.  */
-  int dummy_err (const char *epath, int eerrno) { (void) epath; (void) eerrno; return 0; }
   static const char *const rel_pats[] =
     {
       "/*/bin/bash",
