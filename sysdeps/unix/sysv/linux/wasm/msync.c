@@ -17,6 +17,7 @@
    <https://www.gnu.org/licenses/>.  */
 
 #include <errno.h>
+#include <pthreadP.h>
 #include <stdint.h>
 #include <sys/mman.h>
 #include <sysdep.h>
@@ -24,12 +25,13 @@
 
 /* Only files mapped with MAP_SHARED to be written have any: there the program
    has a copy.  (MS_INVALIDATE: the copy doesn't become the file's contents
-   anew.)  */
+   anew.)  A thread may be cancelled here, as POSIX has it.  */
 int
 msync (void *addr, size_t len, int flags)
 {
   int err = 0;
 
+  __pthread_testcancel ();
   if (((uintptr_t) addr & 0xffff) != 0
       || (flags & ~(MS_ASYNC | MS_INVALIDATE | MS_SYNC)) != 0
       || (flags & (MS_ASYNC | MS_SYNC)) == (MS_ASYNC | MS_SYNC))
