@@ -859,6 +859,10 @@ $(objpfx)testroot.pristine/install.stamp :
 	cp $(objpfx)support/shell-container $(objpfx)testroot.pristine/bin/sh
 	cp $(objpfx)support/echo-container $(objpfx)testroot.pristine/bin/echo
 	cp $(objpfx)support/true-container $(objpfx)testroot.pristine/bin/true
+	# As the library knows them: the shell by _PATH_BSHELL, the others in
+	# some package's bin (CS_PATH).
+	mkdir -p $(objpfx)testroot.pristine/sw/bash/bin
+	cp $(objpfx)testroot.pristine/bin/* $(objpfx)testroot.pristine/sw/bash/bin
 	# We need to be able to load extra language libraries.
 	mkdir -p $(objpfx)testroot.pristine/etc/ld.so.conf.d
 	echo 'include ld.so.conf.d/*.conf' > $(objpfx)testroot.pristine/etc/ld.so.conf

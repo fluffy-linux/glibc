@@ -1,1 +1,4 @@
 cp $B/nss/libnss_test1.so $L/libnss_test1.so.2
+# The container's nsswitch.conf leaves shadow out, for compat to ask passwd's
+# services.  The installed one doesn't, and is read before it.
+rm $I/etc/nsswitch.conf

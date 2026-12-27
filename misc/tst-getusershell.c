@@ -42,7 +42,7 @@ test_in_chroot (void *chroot_path)
   endusershell ();
 
   xunlink ("/etc/shells");
-  TEST_COMPARE_STRING (getusershell (), "/bin/sh");
+  TEST_COMPARE_STRING (getusershell (), _PATH_BSHELL);
   TEST_COMPARE_STRING (getusershell (), "/bin/csh");
   TEST_COMPARE_STRING (getusershell (), NULL);
   endusershell ();
