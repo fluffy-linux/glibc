@@ -21,12 +21,14 @@ ifeq (yes,$(enable-x86-isa-level))
 tests += \
   tst-glibc-hwcaps-2 \
 # tests
+ifeq (yes,$(use-ldconfig))
 ifeq (no,$(build-hardcoded-path-in-tests))
 # This is an ld.so.cache test, and RPATH/RUNPATH in the executable
 # interferes with its test objectives.
 tests-container += \
   tst-glibc-hwcaps-2-cache \
 # tests-container
+endif
 endif
 modules-names += \
   libx86-64-isa-level-1 \

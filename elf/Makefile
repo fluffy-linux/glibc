@@ -305,7 +305,10 @@ tst-tls1-static-non-pie-no-pie = yes
 CRT-tst-ifunc-resolver-protector-static-non-pie := $(csu-objpfx)crt1.o
 tst-ifunc-resolver-protector-static-non-pie-no-pie = yes
 
-tests-container := \
+tests-container :=
+
+ifeq (yes,$(use-ldconfig))
+tests-container += \
   tst-dl-cache-long-path \
   tst-ldconfig-bad-aux-cache \
   tst-ldconfig-ld_so_conf-update \
@@ -315,6 +318,7 @@ ifeq (no,$(build-hardcoded-path-in-tests))
 # This is an ld.so.cache test, and RPATH/RUNPATH in the executable
 # interferes with its test objectives.
 tests-container += tst-glibc-hwcaps-prepend-cache
+endif
 endif
 
 tests := \
@@ -337,8 +341,12 @@ tests-internal := \
   $(tests-static-internal) \
   tst-tls1 \
   tst-tls_tp_offset \
-  tst-tunconf1 \
   # tests-internal
+
+# ldconfig puts the tunables of /etc/tunables.conf into ld.so.cache.
+ifeq (yes,$(use-ldconfig))
+tests-internal += tst-tunconf1
+endif
 
 tests-static := $(tests-static-normal) $(tests-static-internal)
 
@@ -596,13 +604,18 @@ endif
 tests-container += \
   tst-dlopen-self-container \
   tst-dlopen-tlsmodid-container \
-  tst-ldconfig-cache \
   tst-pldd \
   tst-preload-pthread-libc \
   tst-ptrguard-static-dlopen \
   tst-rootdir \
+  # tests-container
+
+ifeq (yes,$(use-ldconfig))
+tests-container += \
+  tst-ldconfig-cache \
   tst-tunconf1 \
   # tests-container
+endif
 
 test-srcs = \
   tst-pathopt \

@@ -743,7 +743,11 @@ main (int argc, char **argv)
   char *command_basename;
   char *so_base;
   int do_postclean = 0;
+#ifdef USE_LDCONFIG
   bool do_ldconfig = true;
+#else
+  bool do_ldconfig = false;
+#endif
   char *change_cwd = NULL;
 
   int pipes[2];

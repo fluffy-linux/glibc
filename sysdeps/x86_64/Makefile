@@ -179,10 +179,12 @@ $(objpfx)glibc-hwcaps/x86-64-v4/libmarkermod4.so: $(objpfx)libmarkermod4-4.so
 	$(make-target-directory)
 	cp $< $@
 
+ifeq (yes,$(use-ldconfig))
 ifeq (no,$(build-hardcoded-path-in-tests))
 # This is an ld.so.cache test, and RPATH/RUNPATH in the executable
 # interferes with its test objectives.
 tests-container += tst-glibc-hwcaps-cache
+endif
 endif
 
 ifeq (yes,$(have-z-mark-plt))
