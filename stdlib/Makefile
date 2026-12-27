@@ -368,6 +368,7 @@ tests := \
   tst-strtoll \
   tst-swapcontext1 \
   tst-swapcontext2 \
+  tst-system-sh \
   tst-thread-quick_exit \
   tst-tininess \
   tst-uabs \
