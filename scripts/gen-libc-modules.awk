@@ -20,6 +20,8 @@ match (FILENAME, ".*soversions.i") {
   name = $2
   if (name == "ld")
     name = "rtld"
+  # As in-module of Makeconfig says it.
+  gsub (/-/, "_", name)
 
   # Library names are not duplicated in soversions.i.
   libs[++num] = name

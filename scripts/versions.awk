@@ -12,7 +12,7 @@ BEGIN {
 
   nlibs=0;
   while (getline < defsfile) {
-    if (/^[a-zA-Z0-9_.]+ \{/) {
+    if (/^[a-zA-Z0-9_.-]+ \{/) {
       libs[$1] = 1;
       curlib = $1;
       while (getline < defsfile && ! /^}/) {
@@ -199,6 +199,7 @@ END {
       sym = $n;
       sub(";", "", sym);
       first_ver_macro = "FIRST_VERSION_" oldlib "_" sym;
+      gsub("-", "_", first_ver_macro);
       if (!(first_ver_macro in first_ver_seen) \
 	  && oldver ~ "^GLIBC_[0-9]" \
 	  && sym ~ "^[A-Za-z0-9_]*$") {

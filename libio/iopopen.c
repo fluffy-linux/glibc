@@ -316,7 +316,15 @@ _IO_new_proc_close (FILE *fp)
 }
 
 strong_alias (_IO_new_popen, __new_popen)
-versioned_symbol (libc, _IO_new_popen, _IO_popen, GLIBC_2_1);
-versioned_symbol (libc, __new_popen, popen, GLIBC_2_1);
-versioned_symbol (libc, _IO_new_proc_open, _IO_proc_open, GLIBC_2_1);
+strong_alias (_IO_new_popen, __libc_popen)
+#ifdef SHARED
+/* For programs linked before popen moved to libglibc-shell.  */
+compat_symbol (libc, _IO_new_popen, _IO_popen, GLIBC_2_1);
+compat_symbol (libc, __new_popen, popen, GLIBC_2_1);
+compat_symbol (libc, _IO_new_proc_open, _IO_proc_open, GLIBC_2_1);
+#else
+weak_alias (_IO_new_popen, _IO_popen)
+weak_alias (__new_popen, popen)
+weak_alias (_IO_new_proc_open, _IO_proc_open)
+#endif
 versioned_symbol (libc, _IO_new_proc_close, _IO_proc_close, GLIBC_2_1);

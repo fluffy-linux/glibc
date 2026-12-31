@@ -1037,6 +1037,12 @@ ifndef subdir
 # in libc_nonshared.a.
 # We need to use absolute paths since otherwise local copies (if they exist)
 # of the files are taken by the linker.
+# libglibc-shell comes first, so that a program which calls popen, system or
+# wordexp has it as a needed library, and only such a program.
+# $(glibc-shell-libdir) says where it is, if it is not installed with libc.
+ifndef glibc-shell-libdir
+glibc-shell-libdir = $(slibdir)
+endif
 install: $(inst_libdir)/libc.so
 $(inst_libdir)/libc.so: $(common-objpfx)format.lds \
 			$(common-objpfx)libc.so$(libc.so-version) \
@@ -1047,7 +1053,8 @@ $(inst_libdir)/libc.so: $(common-objpfx)format.lds \
 	 echo '   Use the shared library, but some functions are only in';\
 	 echo '   the static library, so try that secondarily.  */';\
 	 cat $<; \
-	 echo 'GROUP ( $(slibdir)/libc.so$(libc.so-version)' \
+	 echo 'GROUP ( AS_NEEDED ( $(glibc-shell-libdir)/libglibc-shell.so$(libglibc-shell.so-version) )' \
+	      '$(slibdir)/libc.so$(libc.so-version)' \
 	      '$(libdir)/$(patsubst %,$(libtype.oS),$(libprefix)$(libc-name))'\
 	      ' AS_NEEDED (' $(rtlddir)/$(rtld-installed-name) ') )' \
 	) > $@.new

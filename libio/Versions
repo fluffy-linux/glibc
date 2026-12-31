@@ -164,5 +164,8 @@ libc {
 
     __fseeko64;
     __ftello64;
+
+    # Used by libglibc-shell
+    __libc_popen;
   }
 }

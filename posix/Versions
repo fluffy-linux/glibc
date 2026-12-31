@@ -160,9 +160,14 @@ libc {
     posix_spawn_file_actions_addtcsetpgrp_np;
   }
   GLIBC_PRIVATE {
-    __libc_fork; __libc_pread; __libc_pwrite;
+    __libc_fork; __libc_pread; __libc_pwrite; __libc_wordexp;
     __nanosleep_nocancel; __pause_nocancel;
     __shm_get_name;
     __fswc_test_prefix;
+  }
+}
+libglibc-shell {
+  GLIBC_2.44 {
+    popen; system; wordexp;
   }
 }

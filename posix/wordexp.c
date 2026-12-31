@@ -36,6 +36,7 @@
 #include <_itoa.h>
 #include <assert.h>
 #include <intprops.h>
+#include <shlib-compat.h>
 
 /*
  * This is a recursive-descent-style word expansion routine.
@@ -2214,7 +2215,7 @@ libc_hidden_def (wordfree)
  */
 
 int
-wordexp (const char *words, wordexp_t *pwordexp, int flags)
+__libc_wordexp (const char *words, wordexp_t *pwordexp, int flags)
 {
   size_t words_offset;
   size_t word_length;
@@ -2495,3 +2496,9 @@ do_error:
 
   return error;
 }
+#ifdef SHARED
+/* For programs linked before wordexp moved to libglibc-shell.  */
+compat_symbol (libc, __libc_wordexp, wordexp, GLIBC_2_1);
+#else
+weak_alias (__libc_wordexp, wordexp)
+#endif

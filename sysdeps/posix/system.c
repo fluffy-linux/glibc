@@ -31,6 +31,7 @@
 #include <not-errno.h>
 #include <not-cancel.h>
 #include <internal-signals.h>
+#include <shlib-compat.h>
 
 #define	SHELL_PATH	_PATH_BSHELL	/* Path of the shell.  */
 #define	SHELL_NAME	"sh"		/* Name to give it.  */
@@ -212,4 +213,9 @@ __libc_system (const char *line)
 
   return do_system (line);
 }
+#ifdef SHARED
+/* For programs linked before system moved to libglibc-shell.  */
+compat_symbol (libc, __libc_system, system, GLIBC_2_0);
+#else
 weak_alias (__libc_system, system)
+#endif

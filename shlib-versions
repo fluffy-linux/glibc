@@ -59,6 +59,9 @@ librt=1
 # The asynchronous name lookup library.
 libanl=1
 
+# The functions that run the shell: popen, system and wordexp.
+libglibc-shell=1
+
 # This defines the libgcc soname version this glibc is to load for
 # asynchronous cancellation to work correctly.
 libgcc_s=1
