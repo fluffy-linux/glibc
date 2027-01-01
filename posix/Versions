@@ -166,8 +166,3 @@ libc {
     __fswc_test_prefix;
   }
 }
-libglibc-shell {
-  GLIBC_2.44 {
-    popen; system; wordexp;
-  }
-}

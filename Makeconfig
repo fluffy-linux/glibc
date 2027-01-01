@@ -631,7 +631,7 @@ link-libc = $(link-libc-between-gnulib) $(gnulib)
 
 # As the installed libc.so says to link (see Makerules).  Only tests call
 # popen, system or wordexp: the installed programs run no shell.
-link-libglibc-shell = -Wl,--as-needed $(common-objpfx)posix/libglibc-shell.so \
+link-libglibc-shell = -Wl,--as-needed $(common-objpfx)misc/libglibc-shell.so \
 		      -Wl,--no-as-needed
 link-libc-tests-after-rpath-link = $(gnulib-tests) $(link-libglibc-shell) \
 				   $(link-libc-between-gnulib) $(gnulib-tests)
@@ -642,7 +642,7 @@ link-libc-printers-tests = $(link-libc-rpath) \
 			   $(link-libc-tests-after-rpath-link)
 
 # This is how to find at build-time things that will be installed there.
-rpath-dirs = math elf dlfcn nss nis rt resolv mathvec support misc debug posix
+rpath-dirs = math elf dlfcn nss nis rt resolv mathvec support misc debug
 rpath-link = \
 $(common-objdir):$(subst $(empty) ,:,$(patsubst ../$(subdir),.,$(rpath-dirs:%=$(common-objpfx)%))):$(gnulib-extralibdir)
 else  # build-static

@@ -232,6 +232,19 @@ endif
 aux := init-misc
 install-lib := libg.a
 
+# popen, system and wordexp for programs to link with: a program that runs the
+# shell so says it by a library it needs.  They call libc, where the functions
+# themselves stay, for programs linked before, and since popen's and system's
+# state is the whole process's.  libc.a has them as ever.
+extra-libs := libglibc-shell
+extra-libs-others := $(extra-libs)
+libglibc-shell-routines := glibc-shell
+libglibc-shell-inhibit-o = $(filter-out .os,$(object-suffixes))
+# Pretend that libglibc-shell.so is a linker script, so that the symbolic link
+# is not installed: libc.so names the library.
+install-lib-ldscripts = libglibc-shell.so
+$(inst_libdir)/libglibc-shell.so:
+
 gpl2lgpl := \
   error.c \
   error.h \
@@ -247,6 +260,8 @@ tests := \
   tst-fdset \
   tst-gethostname \
   tst-getusershell \
+  tst-glibc-shell \
+  tst-glibc-shell-old \
   tst-hsearch \
   tst-insremque \
   tst-ioctl \

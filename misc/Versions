@@ -175,3 +175,8 @@ libc {
     __libc_unwind_link_get;
   }
 }
+libglibc-shell {
+  GLIBC_2.44 {
+    popen; system; wordexp;
+  }
+}
