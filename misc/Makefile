@@ -240,10 +240,6 @@ extra-libs := libglibc-shell
 extra-libs-others := $(extra-libs)
 libglibc-shell-routines := glibc-shell
 libglibc-shell-inhibit-o = $(filter-out .os,$(object-suffixes))
-# Pretend that libglibc-shell.so is a linker script, so that the symbolic link
-# is not installed: libc.so names the library.
-install-lib-ldscripts = libglibc-shell.so
-$(inst_libdir)/libglibc-shell.so:
 
 gpl2lgpl := \
   error.c \
